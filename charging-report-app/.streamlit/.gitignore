@@ -1,0 +1,23 @@
+# Virtual environments and Python caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets (never commit)
+.env
+.streamlit/secrets.toml
+
+# Real test data and generated reports: keep them out of the repository
+tests/fixtures/*.csv
+tests/fixtures/*.xlsx
+*_Professional_Report*.xlsx
+uploads/
+data/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
