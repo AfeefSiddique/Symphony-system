@@ -1,0 +1,105 @@
+"""Charging comparison page: compare the charging tests of 2-3 devices."""
+import io
+import sys
+from pathlib import Path
+
+import streamlit as st
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import comparison_engine as ce
+import report_engine as eng
+
+st.set_page_config(page_title="Charging Comparison", page_icon="🔋", layout="wide")
+st.title("🔋 Charging Comparison")
+st.caption("Upload the charging data of 2 or 3 devices (a raw test log, or a manual summary table in Excel) "
+           "and download one comparison report.")
+
+OTHER, NOT_SET = "Other (type manually)", "(not specified)"
+OPTIONS = {
+    "Sample Type": ["EVT", "DVT", "PVT"],
+    "Charger Sample Type": ["DVT", "PP"],
+    "SW": [],
+    "Charger Adapter": ["18 Watt", "33 Watt", "45 Watt"],
+    "Battery": ["5000mAh", "6000mAh", "7000mAh", "10000mAh"],
+    "Device Info": ["3+64GB", "4+64GB", "4+128GB", "6+64GB", "6+128GB", "8+64GB", "8+128GB", "8+256GB"],
+    "Connector": ["B-C", "C-C"],
+}
+
+
+def pick(container, label, detected, key):
+    """Pick-list with a manual option. A value found in the file is offered as a choice and preselected."""
+    options = OPTIONS[label]
+    if not options:
+        return container.text_input(label, value=detected or "", key=key).strip()
+    choices = [NOT_SET] + options + ([detected] if detected and detected not in options else []) + [OTHER]
+    choice = container.selectbox(label, choices, index=choices.index(detected) if detected in choices else 0, key=key)
+    if choice == OTHER:
+        return container.text_input(f"{label} - type manually", key=key + "_m").strip()
+    return "" if choice == NOT_SET else choice
+
+
+n = st.radio("Number of devices to compare", [2, 3], horizontal=True)
+series, problems = [], []
+cols = st.columns(n)
+for k, col in enumerate(cols):
+    with col:
+        st.subheader(f"Device {k + 1}")
+        up = st.file_uploader("Charging data (CSV or Excel)", type=["csv", "xlsx", "xlsm"], key=f"up{k}")
+        if up is None:
+            problems.append(f"Device {k + 1}: no file yet.")
+            continue
+        raw = up.getvalue()
+        sheet, header_row = None, 1
+        try:
+            if Path(up.name).suffix.lower() in (".xlsx", ".xlsm"):
+                sheets = eng.list_sheets(io.BytesIO(raw), up.name)
+                sheet = st.selectbox("Worksheet", sheets, key=f"sh{k}") if len(sheets) > 1 else sheets[0]
+            kind = ce.detect_kind(io.BytesIO(raw), up.name, sheet)
+            if kind == "log":
+                header_row = st.number_input("Row containing the column headers", 1, 100, 1, key=f"hr{k}")
+                st.caption("Detected: raw test log")
+            else:
+                st.caption("Detected: manual summary table")
+            tag = f"{up.name}|{sheet}|{header_row}"
+            s = ce.load_series(io.BytesIO(raw), up.name, sheet, int(header_row))
+        except Exception as e:
+            st.error(str(e))
+            problems.append(f"Device {k + 1}: {e}")
+            continue
+        s["name"] = st.text_input("Device name", value=s["info"].get("name") or Path(up.name).stem,
+                                  key=f"nm{k}|{tag}").strip() or f"Device {k + 1}"
+        with st.expander("Test details (optional)"):
+            s["info"] = {lab: pick(st, lab, s["info"].get(lab), f"{lab}{k}|{tag}") for lab in OPTIONS}
+        st.success(f"{len(s['min'])} readings, {s['min'][-1]:.0f} min, {s['level'][0]:g}% to {s['level'].max():g}%")
+        series.append(s)
+
+st.divider()
+c1, c2, c3 = st.columns(3)
+tester = c1.text_input("Tester")
+date = c2.text_input("Testing date")
+extra = c3.text_input("Additional information")
+
+if st.button("Generate comparison report", type="primary", disabled=len(series) < n):
+    try:
+        data, cmp_ = ce.build_comparison_report(series, {"Tester": tester, "Testing Date": date,
+                                                          "Additional Information": extra})
+        st.session_state["cmp"] = (data, cmp_)
+    except Exception as e:
+        st.session_state.pop("cmp", None)
+        st.error(str(e))
+elif len(series) < n:
+    st.info("Upload a file for every device to enable the report.")
+
+if "cmp" in st.session_state and len(series) == n:
+    data, cmp_ = st.session_state["cmp"]
+    st.download_button("⬇️ Download comparison report (Excel)", data, ce.comparison_filename(cmp_["names"]),
+                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary")
+    st.subheader("Results")
+    st.dataframe(cmp_["preview"], width="stretch", hide_index=True)
+    st.subheader("Key findings")
+    for f in cmp_["findings"]:
+        st.write("• " + f)
+    if cmp_["warnings"]:
+        with st.expander(f"Checks ({len(cmp_['warnings'])})", expanded=True):
+            for w in cmp_["warnings"]:
+                st.warning(w)
