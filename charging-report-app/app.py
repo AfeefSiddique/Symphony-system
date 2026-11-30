@@ -43,26 +43,58 @@ if uploaded is not None:
     st.dataframe(df.head(8), width="stretch")
 
 # ------------------------------------------------------------------ 2. test details
+# ------------------------------------------------------------------ pick-list settings
+# Add or remove choices here. A field with an empty list is a plain text box.
+# Every pick-list also offers "Other (type manually)".
+OTHER = "Other (type manually)"
+NOT_SET = "(not specified)"
+
+FIELD_OPTIONS = {
+    "Sample / build type": ["EVT", "DVT", "PVT"],
+    "Report type": ["Charging", "Discharging", "Charging & Discharging"],
+    "Charger adapter": ["18 Watt", "33 Watt", "45 Watt"],
+    "Charger sample type": ["DVT", "PP"],
+    "SW version": [],
+    "Battery": ["5000mAh", "6000mAh", "7000mAh", "10000mAh"],
+    "Device info": [],
+    "Connector": ["B-C", "C-C"],
+}
+
+
+def pick(container, label, default=None, placeholder=""):
+    """Pick-list with a manual option; a plain text box when the field has no preset choices."""
+    options = FIELD_OPTIONS.get(label, [])
+    key = "f_" + label
+    if not options:
+        return container.text_input(label, placeholder=placeholder, key=key).strip()
+    choices = [NOT_SET] + options + [OTHER]
+    index = choices.index(default) if default in choices else 0
+    choice = container.selectbox(label, choices, index=index, key=key)
+    if choice == OTHER:
+        return container.text_input(f"{label} - type manually", key=key + "_manual").strip()
+    return "" if choice == NOT_SET else choice
+
+
+# ------------------------------------------------------------------ 2. test details
 st.subheader("2. Test details")
 col1, col2 = st.columns(2)
 model_name = col1.text_input("Model name")
-sample_type = col2.text_input("Sample / build type", placeholder="DVT, EVT, PVT ...")
+sample_type = pick(col2, "Sample / build type")
 testing_date = col1.text_input("Testing date", value=dt.date.today().strftime("%d/%m/%Y"))
 tester = col2.text_input("Tester name")
-report_type = col1.text_input("Report type", value="Charging & Discharging")
+report_type = pick(col1, "Report type", default="Charging & Discharging")
 additional = col2.text_input("Additional information (optional)")
 
 with st.expander("Device details (optional, shown on the Charging Summary sheet)"):
     d1, d2 = st.columns(2)
     extra_info = {
-        "SW": d1.text_input("SW version"),
-        "Charger Adapter": d2.text_input("Charger adapter", placeholder="18W"),
-        "Charger Sample Type": d1.text_input("Charger sample type"),
-        "Battery": d2.text_input("Battery", placeholder="6000mAh"),
-        "Device Info": d1.text_input("Device info", placeholder="4+64GB"),
-        "Connector": d2.text_input("Connector", placeholder="Type B-C"),
+        "SW": pick(d1, "SW version"),
+        "Charger Adapter": pick(d2, "Charger adapter"),
+        "Charger Sample Type": pick(d1, "Charger sample type"),
+        "Battery": pick(d2, "Battery", placeholder="6000mAh"),
+        "Device Info": pick(d1, "Device info", placeholder="4+64GB"),
+        "Connector": pick(d2, "Connector", placeholder="Type USB-C"),
     }
-
 # ------------------------------------------------------------------ column mapping
 column_map = None
 if df is not None:
