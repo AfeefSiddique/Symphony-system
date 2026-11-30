@@ -34,7 +34,7 @@ import report_engine as eng
 from report_engine import BLUE, INK, LIGHT_BLUE, LINE, MUTED, NAVY, PALE, WHITE
 
 MILESTONES = (50, 80, 100)          # battery levels whose times are compared (%)
-INTERVAL_MIN = 20                   # row spacing of the "battery level at elapsed time" table
+INTERVAL_MIN = 10                   # row spacing of the "battery level at elapsed time" table
 MAX_DEVICES = 3
 DEVICE_COLORS = ["2F5597", "D28B45", "008080"]
 BEST_FILL = "E2F0D9"

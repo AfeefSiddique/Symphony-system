@@ -250,6 +250,8 @@ def analyse_charging(df, column_map):
 
     res["note"] = ("Elapsed time is measured from the first record. 100% = first record at 100%. "
                    f"Charging stop = {stop_basis or 'not determined'}.")
+    res["work"] = work
+    res["stop_basis"] = stop_basis
     res["ok"] = True
     return res
 
