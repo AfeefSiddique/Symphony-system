@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 SUPPORTED = (".csv", ".xlsx", ".xlsm")
+MAX_ROWS = 200_000                     # refuse absurdly large files (protects the server)
 SCAN_ROWS = 60                         # how far down to look for the header row
 BASE_DATE = dt.datetime(2000, 1, 1)    # used when a file has no calendar date at all
 
@@ -272,6 +273,8 @@ def auto_load(file, filename, sheet_name=None, header_row=None):
         if sheet_name is None and len(sheets) > 1:
             notes.append(f"Worksheet '{sheet}' was chosen automatically because it holds the charging table.")
         raw = _read_excel_raw(file, sheet)
+    if len(raw) > MAX_ROWS:
+        raise ValueError(f"The file has more than {MAX_ROWS:,} rows. Please upload a shorter log.")
     if raw.dropna(how="all").empty:
         raise ValueError("The file is empty.")
 

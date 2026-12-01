@@ -905,8 +905,23 @@ def _last_print_cell(ws):
     return ws.max_column, ws.max_row
 
 
+_OWN_FORMULA = re.compile(r"^=IF\(AND\(ISNUMBER\([A-Z]+\d+\),ISNUMBER\([A-Z]+\d+\)\),IF\([A-Z]+\d+>100,")
+
+
+def neutralise_formulas(wb):
+    """Security: text that came from the uploaded file or the form fields and starts with '=' would be saved as a live
+    Excel formula (formula injection, e.g. =HYPERLINK(...) or =cmd|...). Keep it as plain text. Only the report's own
+    Power (W) formula is left alone."""
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.data_type == "f" and isinstance(cell.value, str) and not _OWN_FORMULA.match(cell.value):
+                    cell.data_type = "s"
+
+
 def apply_stamp(wb, stamp, logo_sheets=()):
     """Adds the stamp line under each report sheet, a print footer, document properties and the logo."""
+    neutralise_formulas(wb)
     for ws in wb.worksheets:
         if ws.title in logo_sheets:
             add_logo(ws)

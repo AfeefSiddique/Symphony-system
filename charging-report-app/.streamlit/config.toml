@@ -1,6 +1,15 @@
 [browser]
 gatherUsageStats = false
 
+[server]
+maxUploadSize = 20
+enableXsrfProtection = true
+enableCORS = true
+
+[client]
+toolbarMode = "viewer"
+showErrorDetails = false
+
 [theme]
 base = "light"
 primaryColor = "#004743"
