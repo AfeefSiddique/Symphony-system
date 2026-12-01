@@ -73,7 +73,33 @@ def detect_columns(df):
         "temperature": find_column(df.columns, ["temperature", "temp"]),
         "voltage": find_column(df.columns, ["voltage", "battery voltage"]),
         "status": find_column(df.columns, ["status", "test status", "mode"]),
+        "current": find_column(df.columns, ["charging current", "current (a)", "current"]),
     }
+
+
+MAX_DASH_CHARTS = 6                    # dashboard charts (level + up to 5 more columns)
+MAX_SUMMARY_EXTRA = 6                  # extra columns shown in the Charging Summary table
+_INDEX_LIKE = re.compile(r"^(sn|s\.?n\.?|no\.?|#|index|id|serial.*|sl\.?)$", re.I)
+
+
+def extra_columns(df, column_map):
+    """Columns that are not time/level/temperature/voltage/current/status: [(name, is_numeric)]."""
+    used = {v for v in column_map.values() if isinstance(v, str) and v in df.columns}
+    cur = column_map.get("current") if column_map.get("current") in df.columns else \
+        find_column(df.columns, ["charging current", "current (a)", "current"])
+    if cur is not None:
+        used.add(cur)
+    out = []
+    for name in df.columns:
+        if name in used:
+            continue
+        s_ = df[name]
+        filled = s_.notna() & s_.astype(str).str.strip().ne("")
+        if not filled.any():
+            continue
+        numeric = bool(pd.to_numeric(s_, errors="coerce").notna().sum() == filled.sum())
+        out.append((name, numeric))
+    return out
 
 
 def list_sheets(file):
@@ -119,19 +145,24 @@ def analyse_charging(df, column_map):
     res = {"ok": False, "rows": [], "note": "", "table": None, "stats": [], "checks": [],
            "full_text": "—", "stop_text": "—", "idx": {}}
 
-    # Guard: the original log must be selected, not a previously generated report
+    # Guard: wrong file or wrong header row
     marker = "TEST DASHBOARD|CHARGING & DISCHARGING TEST REPORT"
     names = [str(c) for c in df.columns]
-    unnamed = sum(n.startswith("Unnamed") for n in names)
-    if (any(re.search(marker, n) for n in names) or unnamed * 2 > len(names) or
+    if (any(re.search(marker, n) for n in names) or
             df.astype(str).apply(lambda s: s.str.contains(marker, regex=True)).any().any()):
         raise ValueError("The loaded file looks like a previously generated report, not the original test log. "
                          "Upload the original CSV/Excel log instead.")
+    if sum(n.startswith("Unnamed") for n in names) * 2 > len(names):
+        raise ValueError("Most columns have no name, so the column headers were probably not found on the selected "
+                         "row. Change 'Row containing the column headers' to the row that holds names such as "
+                         "datetime, level, temperature, voltage and status (and check the worksheet).")
 
     level_col, status_col = column_map.get("level"), column_map.get("status")
     dt_col = column_map.get("datetime")
     temp_col, volt_col = column_map.get("temperature"), column_map.get("voltage")
-    cur_col = find_column(df.columns, ["charging current", "current (a)", "current"])
+    cur_col = column_map.get("current") if column_map.get("current") in df.columns else \
+        find_column(df.columns, ["charging current", "current (a)", "current"])
+    extras = extra_columns(df, column_map)
 
     if dt_col in df.columns:
         raw_ts = df[dt_col].astype(str).str.strip()
@@ -151,6 +182,12 @@ def analyse_charging(df, column_map):
     work = pd.DataFrame({"ts": ts, "level": num(level_col), "temp": num(temp_col), "volt": num(volt_col),
                          "cur": num(cur_col),
                          "status": df[status_col].astype(str).str.strip() if status_col in df.columns else ""})
+    res["extras"] = []
+    for k, (name, numeric) in enumerate(extras):
+        work[f"x{k}"] = pd.to_numeric(df[name], errors="coerce") if numeric else df[name].astype(str).str.strip()
+        res["extras"].append((f"x{k}", name, numeric))
+    has_status = status_col in df.columns and bool(work["status"].astype(str).str.strip().ne("").any())
+    res["has_status"] = has_status
     skipped = int(work[["ts", "level"]].isna().any(axis=1).sum())
     work = work.dropna(subset=["ts", "level"]).sort_values("ts", kind="stable").reset_index(drop=True)
     if len(work) < 2:
@@ -169,8 +206,9 @@ def analyse_charging(df, column_map):
         f"Duplicate timestamps: {int(work.ts.duplicated().sum())}",
         f"Level decreases during the log: {int((work.level.diff() < 0).sum())}",
         f"Levels outside 0-100: {int(((work.level < 0) | (work.level > 100)).sum())}",
-        "Status values: " + ", ".join(f"{k} x{v}" for k, v in work.status.value_counts().items()),
     ]
+    if has_status:
+        res["checks"].append("Status values: " + ", ".join(f"{k} x{v}" for k, v in work.status.value_counts().items()))
 
     # ---------------- milestones ----------------
     i0 = 0
@@ -247,10 +285,13 @@ def analyse_charging(df, column_map):
         S.append(("Peak voltage", f"{work.volt.max():g}"))
     if res["has_current"]:
         S.append(("Peak current", f"{work.cur.max():g}"))
+    for key, name, numeric in res["extras"][:8]:
+        if numeric and work[key].notna().any() and not _INDEX_LIKE.match(str(name).strip()):
+            S.append((name, f"{work[key].min():g} to {work[key].max():g} (avg {work[key].mean():.2f})"))
 
     res["note"] = ("Elapsed time is measured from the first record. 100% = first record at 100%. "
                    f"Charging stop = {stop_basis or 'not determined'}.")
-    res["work"] = work
+    res["work"] = work                       # cleaned time series (used by the comparison report)
     res["stop_basis"] = stop_basis
     res["ok"] = True
     return res
@@ -435,15 +476,16 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
     # KPI Summary Cards (Centrally Aligned)
     total_records = len(df)
     status_values = df[status_col].astype(str).str.strip().str.lower() if status_col in df.columns else pd.Series([], dtype=str)
-    charge_count = int(status_values.eq("charge").sum())
-    discharge_count = int(status_values.eq("discharge").sum())
+    charge_count = int(status_values.str.startswith("charg").sum())
+    discharge_count = int(status_values.str.startswith("discharg").sum())
 
-    kpis = [
-        ("TOTAL RECORDS", total_records),
-        ("CHARGE RECORDS", charge_count if status_col in df.columns else "—"),
-        ("DISCHARGE RECORDS", discharge_count if status_col in df.columns else "—"),
-        ("COLUMNS", len(df.columns))
-    ]
+    if charging_analysis.get("has_status"):
+        kpis = [("TOTAL RECORDS", total_records), ("CHARGE RECORDS", charge_count),
+                ("DISCHARGE RECORDS", discharge_count), ("COLUMNS", len(df.columns))]
+    else:                                       # no status column in the file: show what can be measured instead
+        w = charging_analysis["work"]
+        kpis = [("TOTAL RECORDS", total_records), ("TEST DURATION", _fmt_short(w["min"].iloc[-1])),
+                ("LEVEL RANGE", f"{w.level.iloc[0]:g}% → {w.level.max():g}%"), ("COLUMNS", len(df.columns))]
     card_ranges = [(1,3), (4,6), (7,9), (10,12)]
     for (label, value), (start, end) in zip(kpis, card_ranges):
         dash.merge_cells(start_row=4, start_column=start, end_row=4, end_column=end)
@@ -455,7 +497,7 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
         lab.fill = PatternFill("solid", fgColor=LIGHT_BLUE)
         lab.alignment = Alignment(horizontal="center", vertical="center")
 
-        val.font = Font(name="Aptos Display", size=20, bold=True, color=NAVY)
+        val.font = Font(name="Aptos Display", size=20 if len(str(value)) <= 8 else 14, bold=True, color=NAVY)
         val.fill = PatternFill("solid", fgColor=WHITE)
         val.alignment = Alignment(horizontal="center", vertical="center")
 
@@ -480,8 +522,7 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
     first_data_row = data_header_row + 1
 
     # Line chart helper: plots straight from the Test Data table (no helper columns)
-    def add_line_chart(title, key, anchor, axis_title, line_color):
-        col_name = column_map.get(key)
+    def add_line_chart(title, col_name, anchor, axis_title, line_color):
         if col_name not in df.columns or col_name not in numeric_cols:
             return False
         col_idx = list(df.columns).index(col_name) + 1
@@ -530,17 +571,31 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
         dash.add_chart(chart, anchor)
         return True
 
-    # Placing the charts with clean spacing
-    charts_added = []
-    chart_configs = [
-        ("Battery Level Progression", "level", "A8", "Level (%)", TEAL),
-        ("Temperature Trend", "temperature", "H8", "Temperature (°C)", "D28B45"),
-        ("Voltage Trend", "voltage", "A26", "Voltage (mV)", "4F81BD")
-    ]
+    # Charts follow the columns that exist in the file: level, then temperature / voltage / current when present,
+    # then every other numeric column that changes during the test (up to MAX_DASH_CHARTS in total).
+    cur_name = column_map.get("current") if column_map.get("current") in df.columns else \
+        find_column(df.columns, ["charging current", "current (a)", "current"])
+    chart_specs = [("Battery Level Progression", column_map.get("level"), "Level (%)", TEAL)]
+    for title_, name_, axis_, color_ in (("Temperature Trend", column_map.get("temperature"), "Temperature (°C)", "D28B45"),
+                                         ("Voltage Trend", column_map.get("voltage"), "Voltage (mV)", "4F81BD"),
+                                         ("Current Trend", cur_name, "Current (A)", "8064A2")):
+        if name_ in df.columns and name_ in numeric_cols and pd.to_numeric(df[name_], errors="coerce").notna().any():
+            chart_specs.append((title_, name_, axis_, color_))
+    palette = ["9BBB59", "C0504D", "4BACC6", "F79646", "7F7F7F", "1F4E79"]
+    for name_, numeric_ in extra_columns(df, column_map):
+        vals = pd.to_numeric(df[name_], errors="coerce")
+        if numeric_ and name_ in numeric_cols and vals.nunique() > 1 and not _INDEX_LIKE.match(str(name_).strip()):
+            chart_specs.append((f"{name_} Trend", name_, str(name_), palette[len(chart_specs) % len(palette)]))
+    chart_specs = chart_specs[:MAX_DASH_CHARTS]
 
-    for args in chart_configs:
-        if add_line_chart(*args):
-            charts_added.append(args[0])
+    charts_added = []
+    for slot, (title_, name_, axis_, color_) in enumerate(chart_specs):
+        anchor = f"{'A' if slot % 2 == 0 else 'H'}{8 + 18 * (slot // 2)}"
+        if add_line_chart(title_, name_, anchor, axis_, color_):
+            charts_added.append(title_)
+    ms_slot = len(chart_specs)                      # the milestones card takes the next free slot
+    ms_c0 = 1 if ms_slot % 2 == 0 else 8
+    ms_r0 = 8 + 18 * (ms_slot // 2)
 
     # Charging Milestones Card (under Temperature chart, aligned with Voltage chart)
     def box(r, c1, c2):
@@ -548,26 +603,26 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
             dash.cell(r, cc).border = Border(left=Side(style="thin", color=LINE), right=Side(style="thin", color=LINE),
                                              top=Side(style="thin", color=LINE), bottom=Side(style="thin", color=LINE))
 
-    dash.merge_cells("H26:N26")
-    dash["H26"] = "CHARGING MILESTONES"
-    dash["H26"].font = Font(name="Aptos", size=10, bold=True, color=WHITE)
-    dash["H26"].fill = PatternFill("solid", fgColor=BLUE)
-    dash["H26"].alignment = Alignment(horizontal="center", vertical="center")
-    dash.row_dimensions[26].height = 24
+    dash.merge_cells(start_row=ms_r0, start_column=ms_c0, end_row=ms_r0, end_column=ms_c0 + 6)
+    head_cell = dash.cell(ms_r0, ms_c0, "CHARGING MILESTONES")
+    head_cell.font = Font(name="Aptos", size=10, bold=True, color=WHITE)
+    head_cell.fill = PatternFill("solid", fgColor=BLUE)
+    head_cell.alignment = Alignment(horizontal="center", vertical="center")
+    dash.row_dimensions[ms_r0].height = 24
 
-    ms_cols = [(8, 9), (10, 12), (13, 14)]   # H:I, J:L, M:N
+    ms_cols = [(ms_c0, ms_c0 + 1), (ms_c0 + 2, ms_c0 + 4), (ms_c0 + 5, ms_c0 + 6)]
     for (c1, c2), text in zip(ms_cols, ["Milestone", "Time Reached", "Elapsed Time"]):
-        dash.merge_cells(start_row=27, start_column=c1, end_row=27, end_column=c2)
-        cell = dash.cell(27, c1, text)
+        dash.merge_cells(start_row=ms_r0 + 1, start_column=c1, end_row=ms_r0 + 1, end_column=c2)
+        cell = dash.cell(ms_r0 + 1, c1, text)
         cell.font = Font(name="Aptos", size=9, bold=True, color=BLUE)
         cell.fill = PatternFill("solid", fgColor=LIGHT_BLUE)
         cell.alignment = Alignment(horizontal="center", vertical="center")
         for cc in range(c1, c2 + 1):
-            box(27, cc, cc)
-    dash.row_dimensions[27].height = 20
+            box(ms_r0 + 1, cc, cc)
+    dash.row_dimensions[ms_r0 + 1].height = 20
 
     ms_rows = charging_milestones["rows"] if charging_milestones["ok"] else [("Milestones", charging_milestones["note"], "—")]
-    row_no = 28
+    row_no = ms_r0 + 2
     for i, (label, when, elapsed) in enumerate(ms_rows):
         fill = PatternFill("solid", fgColor=WHITE if i % 2 == 0 else PALE)
         for (c1, c2), text, bold, color in zip(ms_cols, (label, when, elapsed), (True, False, True), (INK, INK, NAVY)):
@@ -583,32 +638,32 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
         row_no += 1
 
     # Basis note for the milestone values
-    dash.merge_cells(start_row=row_no, start_column=8, end_row=row_no, end_column=14)
-    dash.cell(row_no, 8, charging_milestones["note"] if charging_milestones["ok"] else "")
-    dash.cell(row_no, 8).font = Font(name="Aptos", size=8, italic=True, color=MUTED)
-    dash.cell(row_no, 8).alignment = Alignment(wrap_text=True, vertical="center", horizontal="left", indent=1)
+    dash.merge_cells(start_row=row_no, start_column=ms_c0, end_row=row_no, end_column=ms_c0 + 6)
+    dash.cell(row_no, ms_c0, charging_milestones["note"] if charging_milestones["ok"] else "")
+    dash.cell(row_no, ms_c0).font = Font(name="Aptos", size=8, italic=True, color=MUTED)
+    dash.cell(row_no, ms_c0).alignment = Alignment(wrap_text=True, vertical="center", horizontal="left", indent=1)
     dash.row_dimensions[row_no].height = 30
     notes_top = row_no + 2
 
     # Professional Report Notes Card
-    dash.merge_cells(start_row=notes_top, start_column=8, end_row=notes_top, end_column=14)
-    dash.cell(notes_top, 8, "REPORT NOTES")
-    dash.cell(notes_top, 8).font = Font(name="Aptos", size=10, bold=True, color=WHITE)
-    dash.cell(notes_top, 8).fill = PatternFill("solid", fgColor=BLUE)
-    dash.cell(notes_top, 8).alignment = Alignment(horizontal="center", vertical="center")
+    dash.merge_cells(start_row=notes_top, start_column=ms_c0, end_row=notes_top, end_column=ms_c0 + 6)
+    dash.cell(notes_top, ms_c0, "REPORT NOTES")
+    dash.cell(notes_top, ms_c0).font = Font(name="Aptos", size=10, bold=True, color=WHITE)
+    dash.cell(notes_top, ms_c0).fill = PatternFill("solid", fgColor=BLUE)
+    dash.cell(notes_top, ms_c0).alignment = Alignment(horizontal="center", vertical="center")
     dash.row_dimensions[notes_top].height = 22
 
-    dash.merge_cells(start_row=notes_top + 1, start_column=8, end_row=notes_top + 3, end_column=14)
-    dash.cell(notes_top + 1, 8, "• Charts are plotted directly from the Test Data sheet.\n"
+    dash.merge_cells(start_row=notes_top + 1, start_column=ms_c0, end_row=notes_top + 3, end_column=ms_c0 + 6)
+    dash.cell(notes_top + 1, ms_c0, "• Charts are plotted directly from the Test Data sheet.\n"
                                 "• Milestone times are the first logged record at or above each target.\n"
                                 "• Source readings are copied as recorded; numeric fields are stored as numbers.\n"
                                 "• Report formatted for A4 landscape printing.")
-    dash.cell(notes_top + 1, 8).font = Font(name="Aptos", size=9.5, color=INK)
-    dash.cell(notes_top + 1, 8).fill = PatternFill("solid", fgColor=PALE)
-    dash.cell(notes_top + 1, 8).alignment = Alignment(wrap_text=True, vertical="center", horizontal="left", indent=1)
+    dash.cell(notes_top + 1, ms_c0).font = Font(name="Aptos", size=9.5, color=INK)
+    dash.cell(notes_top + 1, ms_c0).fill = PatternFill("solid", fgColor=PALE)
+    dash.cell(notes_top + 1, ms_c0).alignment = Alignment(wrap_text=True, vertical="center", horizontal="left", indent=1)
     for r_note in range(notes_top + 1, notes_top + 4):
         dash.row_dimensions[r_note].height = 22
-        for c_note in range(8, 15):
+        for c_note in range(ms_c0, ms_c0 + 7):
             box(r_note, c_note, c_note)
 
     # Uniform column sizing on the dashboard
@@ -624,7 +679,10 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
     dash.page_margins.right = 0.3
     dash.page_margins.top = 0.4
     dash.page_margins.bottom = 0.4
-    dash.print_area = "A1:N45"
+    last_dash_row = max(45, notes_top + 4)
+    dash.print_area = f"A1:N{last_dash_row}"
+    if last_dash_row > 50:
+        dash.page_setup.fitToHeight = 0                # taller dashboards print over more than one page
 
     # Save Workbook properties
     wb.properties.title = f"{metadata['Model Name']} Charging & Discharging Test Report"
@@ -645,12 +703,32 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
 
     tbl = charging_analysis["table"]
     has_cur = charging_analysis["has_current"]
-    cols = ["SN", "Iteration Time", "Taken Time / Minutes", "Battery Percentage", "Charged (%)",
-            "Temperature (°C)", "Voltage (mV)", "Status"]
+    # Columns follow the data: temperature / voltage / status / current only when the file has them,
+    # followed by the file's other columns (first MAX_SUMMARY_EXTRA of them).
+    nz = lambda v: None if pd.isna(v) else v
+    specs = [("SN", "sn", None, 8, lambda n, r: n + 1),
+             ("Iteration Time", "time", "h:mm AM/PM", 16, lambda n, r: r.ts.to_pydatetime()),
+             ("Taken Time / Minutes", "taken", None, 20, lambda n, r: f"{int(round(r['min']))} Min."),
+             ("Battery Percentage", "level", '0"%"', 18, lambda n, r: r.level),
+             ("Charged (%)", "charged", '0"%"', 14, lambda n, r: nz(r.charged))]
+    if tbl.temp.notna().any():
+        specs.append(("Temperature (°C)", "temp", "0", 16, lambda n, r: nz(r.temp)))
+    if tbl.volt.notna().any():
+        specs.append(("Voltage (mV)", "volt", "0", 14, lambda n, r: nz(r.volt)))
+    if charging_analysis.get("has_status"):
+        specs.append(("Status", "status", None, 14, lambda n, r: r.status))
+    has_power = has_cur and tbl.volt.notna().any()
     if has_cur:
-        cols += ["Current (A)", "Power (W)"]
-    cols += ["Full Charge Time", "Charging Stop"]
+        specs.append(("Current (A)", "cur", "0.000", 14, lambda n, r: nz(r.cur)))
+    if has_power:
+        specs.append(("Power (W)", "power", "0.00", 12, lambda n, r: None))
+    for key_, name_, numeric_ in charging_analysis.get("extras", [])[:MAX_SUMMARY_EXTRA]:
+        specs.append((str(name_), "x", None, 16,
+                      (lambda k: (lambda n, r: nz(r[k]) if numeric_ else (r[k] if str(r[k]).strip() not in ("", "nan") else None)))(key_)))
+    specs += [("Full Charge Time", "full", None, 20, None), ("Charging Stop", "stop", None, 20, None)]
+    cols = [sp[0] for sp in specs]
     ncols = len(cols)
+    col_of = {sp[1]: i + 1 for i, sp in enumerate(specs) if sp[1] not in ("x",)}
     thin = Side(style="thin", color=LINE)
     box = Border(left=thin, right=thin, top=thin, bottom=thin)
 
@@ -678,12 +756,14 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
         ordered.append(("Additional Info", metadata["Additional Information"]))
     pairs = [(k, v) for k, v in ordered if v]            # skip optional fields left blank
     r = 3
+    info_blocks = [(1, 3), (6, 8)] if ncols >= 10 else [(1, 3), (5, 7)]      # narrower tables use fewer columns
+    stat_blocks = [(1, 3, 4, 5), (6, 8, 9, ncols)] if ncols >= 10 else [(1, 2, 3, 4), (5, 6, 7, ncols)]
     lab_font = Font(name="Aptos", size=10, bold=True, color=BLUE)
     val_font = Font(name="Aptos", size=10, color=INK)
     for k in range(0, len(pairs), 2):
-        for (label, value), (cl, cv) in zip(pairs[k:k+2], [(1, 3), (6, 8)]):
+        for (label, value), (cl, cv) in zip(pairs[k:k+2], info_blocks):
             put(r, cl, cl + 1, label, lab_font, PatternFill("solid", fgColor=LIGHT_BLUE))
-            put(r, cv, cv + 1, value, val_font, PatternFill("solid", fgColor=WHITE))
+            put(r, cv, min(cv + 1, ncols), value, val_font, PatternFill("solid", fgColor=WHITE), wrap=True)
         ws.row_dimensions[r].height = 24
         r += 1
 
@@ -701,16 +781,11 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
     idx = charging_analysis["idx"]
     key_rows = {idx["i100"], idx["stop"]}
     first = hdr + 1
+    body_specs = specs[:-2]
     for n, row in tbl.iterrows():
         rr = first + n
-        values = [n + 1, row.ts.to_pydatetime(), f"{int(round(row['min']))} Min.", row.level,
-                  None if pd.isna(row.charged) else row.charged,
-                  None if pd.isna(row.temp) else row.temp,
-                  None if pd.isna(row.volt) else row.volt, row.status]
-        fmts = [None, "h:mm AM/PM", None, '0"%"', '0"%"', "0", "0", None]
-        if has_cur:
-            values += [None if pd.isna(row.cur) else row.cur, None]
-            fmts += ["0.000", "0.00"]
+        values = [sp[4](n, row) for sp in body_specs]
+        fmts = [sp[2] for sp in body_specs]
         fill = PatternFill("solid", fgColor=WHITE if n % 2 == 0 else PALE)
         for c, (v, f) in enumerate(zip(values, fmts), start=1):
             cell = ws.cell(rr, c, v)
@@ -718,9 +793,10 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
             cell.fill, cell.border = fill, box
             cell.alignment = Alignment(horizontal="center", vertical="center")
             if f: cell.number_format = f
-        if has_cur:                                         # Power (W) = Voltage (V) x Current (A) as a live formula, like the manual report (mV values are converted to V)
-            vc, cc_ = 7, 9
-            ws.cell(rr, 10).value = f"=IF(AND(ISNUMBER({get_column_letter(vc)}{rr}),ISNUMBER({get_column_letter(cc_)}{rr})),IF({get_column_letter(vc)}{rr}>100,{get_column_letter(vc)}{rr}/1000,{get_column_letter(vc)}{rr})*{get_column_letter(cc_)}{rr},\"\")"
+        if has_power:                                       # Power (W) = Voltage (V) x Current (A) as a live formula, like the manual report (mV values are converted to V)
+            vl, cl = get_column_letter(col_of["volt"]), get_column_letter(col_of["cur"])
+            ws.cell(rr, col_of["power"]).value = (f"=IF(AND(ISNUMBER({vl}{rr}),ISNUMBER({cl}{rr})),"
+                                                  f"IF({vl}{rr}>100,{vl}{rr}/1000,{vl}{rr})*{cl}{rr},\"\")")
         ws.row_dimensions[rr].height = 22
     last = first + len(tbl) - 1
 
@@ -748,7 +824,7 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
     r += 1
     stats = charging_analysis["stats"]
     for k in range(0, len(stats), 2):
-        for (label, value), (cl, cl2, cv, cv2) in zip(stats[k:k+2], [(1, 3, 4, 5), (6, 8, 9, ncols)]):
+        for (label, value), (cl, cl2, cv, cv2) in zip(stats[k:k+2], stat_blocks):
             put(r, cl, cl2, label, lab_font, PatternFill("solid", fgColor=LIGHT_BLUE), align="left")
             put(r, cv, cv2, value, val_font, PatternFill("solid", fgColor=WHITE))
         ws.row_dimensions[r].height = 22
@@ -758,8 +834,7 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
     ws.row_dimensions[r + 1].height = 30
 
     # Column widths
-    widths = [8, 16, 20, 18, 14, 16, 14, 14] + ([14, 12] if has_cur else []) + [20, 20]
-    for c, w in enumerate(widths, start=1):
+    for c, w in enumerate([sp[3] for sp in specs], start=1):
         ws.column_dimensions[get_column_letter(c)].width = w
 
     # Print setup (A4 landscape, one page wide)

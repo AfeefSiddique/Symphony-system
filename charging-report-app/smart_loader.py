@@ -294,29 +294,31 @@ def auto_load(file, filename, sheet_name=None, header_row=None):
     if "level" not in role_col:
         raise ValueError("No battery level column was recognised. Headers found: " + ", ".join(cols[:12]))
 
-    out = pd.DataFrame(index=body.index)
     level = _to_number(body[role_col["level"]])
     valid_lvl = level.dropna()
     if len(valid_lvl) and valid_lvl.max() <= 1.0 and valid_lvl.min() >= 0:
         level = level * 100
         notes.append("Battery level was stored as a fraction (0-1) and was converted to %.")
-    out["level"] = level
 
     # ---- time ----
-    ts, source = None, ""
+    ts, source, used = None, "", set()
     if "datetime" in role_col:
         ts, label = _parse_datetimes(body[role_col["datetime"]])
+        used = {role_col["datetime"]}
         source = f"time from '{role_col['datetime']}'" + (f" ({label} dates)" if label else "")
     elif "date" in role_col and "time" in role_col:
         date_p, label = _parse_datetimes(body[role_col["date"]])
         tmin = body[role_col["time"]].map(_clock_minutes)
         ts = date_p + pd.to_timedelta(tmin, unit="m")
+        used = {role_col["date"], role_col["time"]}
         source = f"time from '{role_col['date']}' + '{role_col['time']}'" + (f" ({label} dates)" if label else "")
     if ts is None or ts.notna().sum() < 2:
+        used = set()
         base = _find_date_above(raw, hr)
         elapsed = body[role_col["elapsed"]].map(_minutes_from_value) if "elapsed" in role_col else None
         if elapsed is not None and elapsed.notna().sum() >= max(2, 0.8 * len(body)):
             ts = pd.Series(pd.Timestamp(base or BASE_DATE), index=body.index) + pd.to_timedelta(elapsed, unit="m")
+            used = {role_col["elapsed"]}
             source = f"elapsed minutes from '{role_col['elapsed']}'"
         elif "time" in role_col:
             clock = body[role_col["time"]].map(_clock_minutes)
@@ -331,6 +333,7 @@ def auto_load(file, filename, sheet_name=None, header_row=None):
                     else:
                         adj.append(np.nan)
                 ts = pd.Series(pd.Timestamp(base or BASE_DATE), index=body.index) + pd.to_timedelta(adj, unit="m")
+                used = {role_col["time"]}
                 source = f"clock times from '{role_col['time']}'"
         if ts is None or ts.notna().sum() < 2:
             raise ValueError("No usable time information was found (needs a date-time column, date + time columns, "
@@ -339,27 +342,45 @@ def auto_load(file, filename, sheet_name=None, header_row=None):
             notes.append("The file has no calendar date, so dates in the report start from 01/01/2000; "
                          "elapsed times are still correct.")
     notes.append("Using " + source + ".")
-    out["datetime"] = ts.dt.strftime("%Y-%m-%d %H:%M:%S")
 
-    # ---- optional columns ----
-    out["temperature"] = _to_number(body[role_col["temperature"]]) if "temperature" in role_col else np.nan
-    out["voltage"] = _to_number(body[role_col["voltage"]]) if "voltage" in role_col else np.nan
-    if "current" in role_col:
-        out["Charging current"] = _to_number(body[role_col["current"]])
-    out["status"] = (body[role_col["status"]].astype(str).str.strip().replace({"None": "", "nan": ""})
-                     if "status" in role_col else "")
+    # ---- output table: the file's own headers are kept; time first, then the known columns, then every other column
+    time_name = "Date & Time"
+    out = pd.DataFrame({time_name: ts.dt.strftime("%Y-%m-%d %H:%M:%S")}, index=body.index)
+    names = {"datetime": time_name}
+    out[role_col["level"]] = level
+    names["level"] = role_col["level"]
+    for role in ("temperature", "voltage", "current"):
+        if role in role_col:
+            out[role_col[role]] = _to_number(body[role_col[role]])
+            names[role] = role_col[role]
+    if "status" in role_col:
+        out[role_col["status"]] = body[role_col["status"]].astype(str).str.strip().replace({"None": "", "nan": ""})
+        names["status"] = role_col["status"]
+    used |= {role_col[r] for r in ("level", "temperature", "voltage", "current", "status") if r in role_col}
+    extras = []
+    for c in cols:
+        if c in used or c.startswith("Unnamed") or c in out.columns:
+            continue
+        col = body[c]
+        if col.map(lambda v: v is None or (isinstance(v, float) and np.isnan(v)) or str(v).strip() == "").all():
+            continue                                             # completely empty column
+        out[c] = col.map(lambda v: v.strip() if isinstance(v, str) else v)
+        extras.append(c)
 
-    keep = out["level"].notna() & ts.notna()
+    keep = out[role_col["level"]].notna() & ts.notna()
     dropped = int((~keep).sum())
     out = out[keep].reset_index(drop=True)
     if dropped:
         notes.append(f"{dropped} row(s) without a valid time or level (notes, totals, blank rows) were ignored.")
     if len(out) < 2:
         raise ValueError("Fewer than two valid readings were found below the header row.")
-    for c in ("temperature", "voltage", "Charging current"):
-        if c in out and out[c].isna().all():
-            out = out.drop(columns=c)
-    column_map = {"datetime": "datetime", "date": None, "time": None, "level": "level",
-                  "temperature": "temperature" if "temperature" in out else None,
-                  "voltage": "voltage" if "voltage" in out else None, "status": "status"}
-    return {"df": out, "column_map": column_map, "header_row": hr + 1, "sheet": sheet, "notes": notes}
+    for role in ("temperature", "voltage", "current"):           # known column present but holding no numbers
+        if role in names and out[names[role]].isna().all():
+            out = out.drop(columns=names.pop(role))
+    if extras:
+        notes.append("Additional columns kept in the report: " + ", ".join(extras) + ".")
+    column_map = {"datetime": time_name, "date": None, "time": None, "level": names["level"],
+                  "temperature": names.get("temperature"), "voltage": names.get("voltage"),
+                  "current": names.get("current"), "status": names.get("status")}
+    return {"df": out, "column_map": column_map, "header_row": hr + 1, "sheet": sheet, "notes": notes,
+            "extra_columns": extras}

@@ -119,7 +119,7 @@ with st.expander("Device details (optional, shown on the Charging Summary sheet)
 # ------------------------------------------------------------------ column mapping
 column_map = None
 if df is not None:
-    column_map = eng.detect_columns(df)
+    column_map = dict(loaded_map)                      # from the file loader (keeps the file's own headers)
     with st.expander("Column mapping (auto-detected - change only if a column was matched wrongly)"):
         options = ["(none)"] + list(df.columns)
         for key, label in [("datetime", "Date / time"), ("level", "Battery level"), ("temperature", "Temperature"),
