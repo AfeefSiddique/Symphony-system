@@ -630,7 +630,7 @@ def build_comparison_report(series_list, meta=None):
                 t.overlay = False
         # fixed plot area leaves room for the title (top), axis labels (left/bottom) and legend (bottom)
         ch.layout = Layout(ManualLayout(layoutTarget="inner", xMode="edge", yMode="edge",
-                                        x=0.11, y=0.14, w=0.85, h=0.56))
+                                        x=0.11, y=0.14, w=0.85, h=0.52))
         
     def scatter(title, offset, y_title, fixed=None):
         ch = ScatterChart()

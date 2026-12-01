@@ -42,13 +42,11 @@ if uploaded is not None:
     st.caption(f"Loaded {len(df)} records and {len(df.columns)} columns.")
     st.dataframe(df.head(8), width="stretch")
 
-# ------------------------------------------------------------------ 2. test details
 # ------------------------------------------------------------------ pick-list settings
 # Add or remove choices here. A field with an empty list is a plain text box.
 # Every pick-list also offers "Other (type manually)".
 OTHER = "Other (type manually)"
 NOT_SET = "(not specified)"
-
 FIELD_OPTIONS = {
     "Sample / build type": ["EVT", "DVT", "PVT"],
     "Report type": ["Charging", "Discharging", "Charging & Discharging"],
@@ -59,6 +57,21 @@ FIELD_OPTIONS = {
     "Device info": ["3+64GB", "4+64GB", "4+128GB", "6+64GB", "6+128GB", "8+64GB", "8+128GB", "8+256GB"],
     "Connector": ["B-C", "C-C"],
 }
+
+
+
+def date_field(container, label, key):
+    """Shows today's date; the button beside it switches to a calendar for manual entry."""
+    manual = st.session_state.get(key + "_manual", False)
+    c_val, c_btn = container.columns([3, 1], vertical_alignment="bottom")
+    if manual:
+        value = c_val.date_input(label, value=dt.date.today(), format="DD/MM/YYYY", key=key + "_pick")
+    else:
+        value = dt.date.today()
+        c_val.text_input(label, value=value.strftime("%d/%m/%Y"), disabled=True, key=key + "_today")
+    c_btn.button("Use today" if manual else "✏️ Change", key=key + "_btn", width="stretch",
+                 on_click=lambda: st.session_state.update({key + "_manual": not manual}))
+    return value.strftime("%d/%m/%Y")
 
 
 def pick(container, label, default=None, placeholder=""):
@@ -80,7 +93,7 @@ st.subheader("2. Test details")
 col1, col2 = st.columns(2)
 model_name = col1.text_input("Model name")
 sample_type = pick(col2, "Sample / build type")
-testing_date = col1.text_input("Testing date", value=dt.date.today().strftime("%d/%m/%Y"))
+testing_date = date_field(col1, "Testing date", "main_date")
 tester = col2.text_input("Tester name")
 report_type = pick(col1, "Report type", default="Charging & Discharging")
 additional = col2.text_input("Additional information (optional)")
@@ -95,6 +108,7 @@ with st.expander("Device details (optional, shown on the Charging Summary sheet)
         "Device Info": pick(d1, "Device info", placeholder="4+64GB"),
         "Connector": pick(d2, "Connector", placeholder="Type USB-C"),
     }
+
 # ------------------------------------------------------------------ column mapping
 column_map = None
 if df is not None:

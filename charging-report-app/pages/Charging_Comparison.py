@@ -1,4 +1,5 @@
 """Charging comparison page: compare the charging tests of 2-3 devices."""
+import datetime as dt
 import io
 import sys
 from pathlib import Path
@@ -36,6 +37,20 @@ def pick(container, label, detected, key):
     if choice == OTHER:
         return container.text_input(f"{label} - type manually", key=key + "_m").strip()
     return "" if choice == NOT_SET else choice
+
+
+def date_field(container, label, key):
+    """Shows today's date; the button beside it switches to a calendar for manual entry."""
+    manual = st.session_state.get(key + "_manual", False)
+    c_val, c_btn = container.columns([3, 1], vertical_alignment="bottom")
+    if manual:
+        value = c_val.date_input(label, value=dt.date.today(), format="DD/MM/YYYY", key=key + "_pick")
+    else:
+        value = dt.date.today()
+        c_val.text_input(label, value=value.strftime("%d/%m/%Y"), disabled=True, key=key + "_today")
+    c_btn.button("Use today" if manual else "✏️ Change", key=key + "_btn", width="stretch",
+                 on_click=lambda: st.session_state.update({key + "_manual": not manual}))
+    return value.strftime("%d/%m/%Y")
 
 
 n = st.radio("Number of devices to compare", [2, 3], horizontal=True)
@@ -76,7 +91,7 @@ for k, col in enumerate(cols):
 st.divider()
 c1, c2, c3 = st.columns(3)
 tester = c1.text_input("Tester")
-date = c2.text_input("Testing date")
+date = date_field(c2, "Testing date", "cmp_date")
 extra = c3.text_input("Additional information")
 
 if st.button("Generate comparison report", type="primary", disabled=len(series) < n):
