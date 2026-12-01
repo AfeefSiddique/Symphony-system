@@ -871,4 +871,4 @@ def build_report(df, metadata, extra_info=None, column_map=None):
 def report_filename(metadata):
     model = (metadata.get("Model Name") or "").strip()
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in model).strip("_")
-    return f"{safe or 'Charging_Test'}_Professional_Report.xlsx"
+    return f"{safe or 'Charging_Test'}_Battery_Report.xlsx"

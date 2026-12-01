@@ -127,5 +127,5 @@ def test_blank_details_use_defaults(df):
 
 
 def test_report_filename():
-    assert eng.report_filename({"Model Name": "helio 26"}) == "helio_26_Professional_Report.xlsx"
-    assert eng.report_filename({}) == "Charging_Test_Professional_Report.xlsx"
+    assert eng.report_filename({"Model Name": "helio 26"}) == "helio_26_Battery_Report.xlsx"
+    assert eng.report_filename({}) == "Charging_Test_Battery_Report.xlsx"
