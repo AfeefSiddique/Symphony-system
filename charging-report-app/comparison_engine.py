@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from openpyxl import Workbook, load_workbook
+from openpyxl.chart.label import DataLabelList
 from openpyxl.chart import BarChart, Reference, ScatterChart, Series
 from openpyxl.chart.axis import ChartLines
 from openpyxl.chart.text import RichText
@@ -432,6 +433,7 @@ def build_comparison_report(series_list, meta=None):
     dash = wb.active
     dash.title = "Dashboard"
     summ = wb.create_sheet("Comparison Summary")
+    res_ws = wb.create_sheet("Results")
     data = wb.create_sheet("Comparison Data")
 
     # ---------------- Comparison Data (raw series; the charts read from here) ----------------
@@ -451,72 +453,46 @@ def build_comparison_report(series_list, meta=None):
         blocks.append((c0, 3, 2 + len(s["min"])))
     data.row_dimensions[2].height = 30
 
-    # ---------------- Comparison Summary ----------------
-    summ.sheet_view.showGridLines = False
-    summ.sheet_view.zoomScale = 90
+    # ---------------- Layout shared by the table sheets ----------------
     ncols = 1 + nd + (nd - 1)
     dcol = lambda k: 2 + k                        # value column of device k
     diffcol = lambda k: 2 + nd + (k - 1)          # difference column of device k (k >= 1)
-    _put(summ, 1, 1, ncols, "CHARGING COMPARISON SUMMARY", Font(name="Aptos Display", size=16, bold=True, color=WHITE),
-         _fill(NAVY), border=False)
-    summ.row_dimensions[1].height = 45
     sub = "   |   ".join(x for x in [" vs ".join(names),
                                     f"Tester: {meta['Tester']}" if meta.get("Tester") else "",
                                     f"Date: {meta['Testing Date']}" if meta.get("Testing Date") else "",
                                     meta.get("Additional Information") or ""] if x)
-    _put(summ, 2, 1, ncols, sub, Font(name="Aptos", size=10, italic=True, color=MUTED), border=False)
-    summ.row_dimensions[2].height = 24
 
-    def header(r, first_label):
-        _put(summ, r, 1, 1, first_label, H, _fill(BLUE), align="left")
+    def setup_sheet(ws, title):
+        ws.sheet_view.showGridLines = False
+        ws.sheet_view.zoomScale = 90
+        _put(ws, 1, 1, ncols, title, Font(name="Aptos Display", size=16, bold=True, color=WHITE), _fill(NAVY), border=False)
+        ws.row_dimensions[1].height = 45
+        _put(ws, 2, 1, ncols, sub, Font(name="Aptos", size=10, italic=True, color=MUTED), border=False)
+        ws.row_dimensions[2].height = 24
+        ws.column_dimensions["A"].width = 46
+        for c in range(2, ncols + 1):
+            ws.column_dimensions[get_column_letter(c)].width = 20
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.orientation = "landscape"
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+        ws.page_margins.left = ws.page_margins.right = 0.35
+
+    def header(ws, r, first_label):
+        _put(ws, r, 1, 1, first_label, H, _fill(BLUE), wrap=True)
         for k in range(nd):
-            _put(summ, r, dcol(k), dcol(k), names[k], H, _fill(DEVICE_COLORS[k]), wrap=True)
+            _put(ws, r, dcol(k), dcol(k), names[k], H, _fill(DEVICE_COLORS[k]), wrap=True)
         for k in range(1, nd):
-            _put(summ, r, diffcol(k), diffcol(k), f"Difference ({names[k]} - {names[0]})", H, _fill(BLUE), wrap=True)
-        summ.row_dimensions[r].height = 36
+            _put(ws, r, diffcol(k), diffcol(k), f"Difference ({names[k]} - {names[0]})", H, _fill(BLUE), wrap=True)
+        ws.row_dimensions[r].height = 40
 
+    # ---------------- Comparison Summary: battery level at elapsed time, findings, checks ----------------
+    setup_sheet(summ, "CHARGING COMPARISON SUMMARY")
     r = 4
-    info_rows = [key for key in INFO_KEYS if any(s["info"].get(key) for s in series_list)]
-    if info_rows:
-        header(r, "TEST INFORMATION"); r += 1
-        for key in info_rows:
-            _put(summ, r, 1, 1, key, LAB, _fill(LIGHT_BLUE), align="left")
-            for k, s in enumerate(series_list):
-                _put(summ, r, dcol(k), dcol(k), s["info"].get(key) or "-", VAL, _fill(WHITE), wrap=True)
-            for k in range(1, nd):
-                _put(summ, r, diffcol(k), diffcol(k), None, VAL, _fill(PALE))
-            summ.row_dimensions[r].height = 22
-            r += 1
-        r += 1
-
-    header(r, "RESULTS"); r += 1
-    time_rows = {}
-    for i, (label, key, fmt, better, dfmt) in enumerate(rows):
-        vals = [m.get(key) for m in ms]
-        fill = _fill(WHITE if i % 2 == 0 else PALE)
-        _put(summ, r, 1, 1, label, LAB, _fill(LIGHT_BLUE), align="left", wrap=True)
-        present = [v for v in vals if v is not None]
-        best = None
-        if better and len(present) >= 2 and max(present) - min(present) > 1e-9:
-            best = min(present) if better == "low" else max(present)
-        for k, v in enumerate(vals):
-            is_best = best is not None and v is not None and abs(v - best) < 1e-9
-            _put(summ, r, dcol(k), dcol(k), None if v is None else float(v),
-                 Font(name="Aptos", size=10, bold=is_best, color=INK), _fill(BEST_FILL) if is_best else fill, fmt=fmt)
-        for k in range(1, nd):
-            d = None if vals[k] is None or vals[0] is None else float(vals[k] - vals[0])
-            _put(summ, r, diffcol(k), diffcol(k), d, VAL, fill, fmt=dfmt)
-        if key in ("t50", "t80", "t100", "t_stop"):
-            time_rows.setdefault("first", r); time_rows["last"] = r
-        summ.row_dimensions[r].height = 22
-        r += 1
-    time_rows.setdefault("first", None)
-    r += 1
-
-    header(r, "BATTERY LEVEL (%) AT ELAPSED TIME"); summ.cell(r, 1).value = "BATTERY LEVEL (%) AT ELAPSED TIME (min)"; r += 1
+    header(summ, r, "BATTERY LEVEL (%) AT ELAPSED TIME (min)"); r += 1
     for i, row in cmp_["interval"].iterrows():
         fill = _fill(WHITE if i % 2 == 0 else PALE)
-        _put(summ, r, 1, 1, int(row["Elapsed (min)"]), LAB, _fill(LIGHT_BLUE), align="left")
+        _put(summ, r, 1, 1, int(row["Elapsed (min)"]), LAB, _fill(LIGHT_BLUE))
         lv = [None if np.isnan(row[n]) else float(row[n]) for n in names]
         for k in range(nd):
             _put(summ, r, dcol(k), dcol(k), lv[k], VAL, fill, fmt="0.0")
@@ -526,31 +502,78 @@ def build_comparison_report(series_list, meta=None):
         summ.row_dimensions[r].height = 20
         r += 1
     r += 1
-
     for title, lines in (("KEY FINDINGS", cmp_["findings"]),
                          ("CHECKS", cmp_["warnings"] or ["No inconsistencies were found between the devices."])):
         _put(summ, r, 1, ncols, title, H, _fill(BLUE)); summ.row_dimensions[r].height = 24; r += 1
         for line in lines or ["-"]:
-            _put(summ, r, 1, ncols, line, VAL, _fill(WHITE), align="left", wrap=True)
+            _put(summ, r, 1, ncols, line, VAL, _fill(WHITE), wrap=True)
             summ.row_dimensions[r].height = 36 if len(line) > 110 else 22
             r += 1
         r += 1
     _put(summ, r, 1, ncols,
          "Milestone times are found by linear interpolation between readings, measured from each device's first reading. "
-         "Green cells mark the best value in a row (faster, higher rate or cooler). Results depend on the charger, "
-         "starting level, temperature of the room and software, so compare tests made under the same conditions.",
-         Font(name="Aptos", size=8, italic=True, color=MUTED), align="left", border=False, wrap=True)
+         "Results depend on the charger, starting level, room temperature and software, so compare tests made under the same conditions.",
+         Font(name="Aptos", size=8, italic=True, color=MUTED), border=False, wrap=True)
     summ.row_dimensions[r].height = 34
-    summ_end = r
-    summ.column_dimensions["A"].width = 46
-    for c in range(2, ncols + 1):
-        summ.column_dimensions[get_column_letter(c)].width = 18
-    summ.sheet_properties.pageSetUpPr.fitToPage = True
-    summ.page_setup.orientation = "landscape"
-    summ.page_setup.paperSize = summ.PAPERSIZE_A4
-    summ.page_setup.fitToWidth, summ.page_setup.fitToHeight = 1, 0
-    summ.page_margins.left = summ.page_margins.right = 0.35
-    summ.print_area = f"A1:{get_column_letter(ncols)}{summ_end}"
+    summ.print_area = f"A1:{get_column_letter(ncols)}{r}"
+
+    # ---------------- Results: test information and all metrics ----------------
+    setup_sheet(res_ws, "CHARGING COMPARISON RESULTS")
+    r = 4
+    info_rows = [key for key in INFO_KEYS if any(s["info"].get(key) for s in series_list)]
+    if info_rows:
+        header(res_ws, r, "TEST INFORMATION"); r += 1
+        for key in info_rows:
+            _put(res_ws, r, 1, 1, key, LAB, _fill(LIGHT_BLUE))
+            for k, s in enumerate(series_list):
+                _put(res_ws, r, dcol(k), dcol(k), s["info"].get(key) or "-", VAL, _fill(WHITE), wrap=True)
+            for k in range(1, nd):
+                _put(res_ws, r, diffcol(k), diffcol(k), None, VAL, _fill(PALE))
+            res_ws.row_dimensions[r].height = 24
+            r += 1
+        r += 1
+    header(res_ws, r, "RESULTS"); r += 1
+    milestone_rows = []
+    for i, (label, key, fmt, better, dfmt) in enumerate(rows):
+        vals = [m.get(key) for m in ms]
+        fill = _fill(WHITE if i % 2 == 0 else PALE)
+        _put(res_ws, r, 1, 1, label, LAB, _fill(LIGHT_BLUE), wrap=True)
+        present = [v for v in vals if v is not None]
+        best = None
+        if better and len(present) >= 2 and max(present) - min(present) > 1e-9:
+            best = min(present) if better == "low" else max(present)
+        for k, v in enumerate(vals):
+            is_best = best is not None and v is not None and abs(v - best) < 1e-9
+            _put(res_ws, r, dcol(k), dcol(k), None if v is None else float(v),
+                 Font(name="Aptos", size=10, bold=is_best, color=INK), _fill(BEST_FILL) if is_best else fill, fmt=fmt)
+        for k in range(1, nd):
+            d = None if vals[k] is None or vals[0] is None else float(vals[k] - vals[0])
+            _put(res_ws, r, diffcol(k), diffcol(k), d, VAL, fill, fmt=dfmt)
+        if key in ("t50", "t80", "t100", "t_stop"):
+            milestone_rows.append((dict(t50="50%", t80="80%", t100="100%", t_stop="Charging stop")[key], vals))
+        res_ws.row_dimensions[r].height = 24
+        r += 1
+    r += 1
+    _put(res_ws, r, 1, ncols, "Green cells mark the best value in a row (faster, higher charge rate or cooler).",
+         Font(name="Aptos", size=8, italic=True, color=MUTED), border=False)
+    res_ws.print_area = f"A1:{get_column_letter(ncols)}{r}"
+
+    # chart data for the milestone bars (short labels, kept on the data sheet)
+    mc = 1 + 5 * nd
+    time_rows = {}
+    if milestone_rows:
+        _put(data, 1, mc, mc + nd, "Time to milestone (min)", H, _fill(BLUE))
+        _put(data, 2, mc, mc, "Milestone", H, _fill(BLUE))
+        for k in range(nd):
+            _put(data, 2, mc + 1 + k, mc + 1 + k, names[k], H, _fill(DEVICE_COLORS[k]), wrap=True)
+        for i, (lab, vals) in enumerate(milestone_rows):
+            data.cell(3 + i, mc, lab).font = VAL
+            for k, v in enumerate(vals):
+                data.cell(3 + i, mc + 1 + k, None if v is None else round(float(v), 1)).font = VAL
+        time_rows = {"first": 3, "last": 2 + len(milestone_rows)}
+        data.column_dimensions[get_column_letter(mc)].width = 16
+        for k in range(nd):
+            data.column_dimensions[get_column_letter(mc + 1 + k)].width = 16
 
     # ---------------- Dashboard ----------------
     dash.sheet_view.showGridLines = False
@@ -581,59 +604,88 @@ def build_comparison_report(series_list, meta=None):
     for c in range(1, 15):
         dash.column_dimensions[get_column_letter(c)].width = 12.0
 
-    def scatter(title, offset, y_title, y_min=None, y_max=None):
-        ch = ScatterChart()
-        ch.title, ch.style, ch.height, ch.width = title, 13, 9.0, 15.5
-        ch.x_axis.title, ch.y_axis.title = "Elapsed time (min)", y_title
-        ch.x_axis.scaling.min = 0
-        if y_min is not None:
-            ch.y_axis.scaling.min, ch.y_axis.scaling.max = y_min, y_max
-        ch.y_axis.majorGridlines = ChartLines()
+    def pad_range(values, lo_floor=None):
+        v = [x for x in values if x is not None and np.isfinite(x)]
+        lo, hi = min(v), max(v)
+        span = max(hi - lo, 1e-9)
+        step = 10 ** int(np.floor(np.log10(span))) if span > 0 else 1
+        step = step * (5 if span / step < 3 else 2 if span / step < 6 else 1) / (5 if span / step < 3 else 1)
+        lo, hi = np.floor((lo - 0.1 * span) / step) * step, np.ceil((hi + 0.1 * span) / step) * step
+        return (max(lo, lo_floor) if lo_floor is not None else lo), hi, step
+
+    longest = max(float(s["min"][-1]) for s in series_list)
+    x_step = 20 if longest <= 240 else 30 if longest <= 480 else 60
+
+    def style_axes(ch, x_title, y_title):
+        ch.x_axis.title, ch.y_axis.title = x_title, y_title
         ch.x_axis.delete = ch.y_axis.delete = False
+        ch.x_axis.tickLblPos = ch.y_axis.tickLblPos = "low"
         ch.x_axis.txPr, ch.y_axis.txPr = _txt(900), _txt(900)
+        ch.y_axis.majorGridlines = ChartLines()
         ch.legend.position = "b"
+
+    def scatter(title, offset, y_title, fixed=None):
+        ch = ScatterChart()
+        ch.title, ch.style, ch.height, ch.width = title, 13, 10.5, 16.0
+        style_axes(ch, "Elapsed time (min)", y_title)
+        ch.x_axis.scaling.min, ch.x_axis.scaling.max = 0, float(np.ceil(longest / x_step) * x_step)
+        ch.x_axis.majorUnit = x_step
+        ch.x_axis.number_format, ch.y_axis.number_format = "0", "0"
+        vals = []
         added = False
         for k, (c0, r1, r2) in enumerate(blocks):
-            ys = Reference(data, min_col=c0 + offset, min_row=r1, max_row=r2)
-            if not np.isfinite([data.cell(i, c0 + offset).value if data.cell(i, c0 + offset).value is not None else np.nan
-                                for i in range(r1, r2 + 1)]).any():
+            col = [data.cell(i, c0 + offset).value for i in range(r1, r2 + 1)]
+            if not any(v is not None for v in col):
                 continue
-            s = Series(ys, Reference(data, min_col=c0, min_row=r1, max_row=r2), title=names[k])
+            vals += [v for v in col if v is not None]
+            s = Series(Reference(data, min_col=c0 + offset, min_row=r1, max_row=r2),
+                       Reference(data, min_col=c0, min_row=r1, max_row=r2), title=names[k])
             s.marker.symbol, s.smooth = "none", False
             s.graphicalProperties.line.solidFill = DEVICE_COLORS[k]
-            s.graphicalProperties.line.width = 25000
+            s.graphicalProperties.line.width = 28000
             ch.series.append(s)
             added = True
-        return ch if added else None
+        if not added:
+            return None
+        if fixed:
+            ch.y_axis.scaling.min, ch.y_axis.scaling.max, ch.y_axis.majorUnit = fixed
+        else:
+            lo, hi, step = pad_range(vals)
+            ch.y_axis.scaling.min, ch.y_axis.scaling.max, ch.y_axis.majorUnit = lo, hi, step
+        return ch
 
-    charts = [scatter("Battery Level vs Time", 1, "Battery level (%)", 0, 100),
+    charts = [scatter("Battery Level vs Time", 1, "Battery level (%)", fixed=(0, 100, 10)),
               scatter("Temperature vs Time", 2, "Temperature (°C)"),
               scatter("Voltage vs Time", 3, "Voltage (mV)")]
     if time_rows.get("first"):
         bc = BarChart()
-        bc.type, bc.style, bc.title, bc.height, bc.width = "col", 13, "Time to Reach Each Milestone", 9.0, 15.5
-        bc.y_axis.title = "Minutes"
-        bc.y_axis.majorGridlines = ChartLines()
-        bc.x_axis.delete = bc.y_axis.delete = False
-        bc.x_axis.txPr, bc.y_axis.txPr = _txt(900), _txt(900)
+        bc.type, bc.style, bc.title, bc.height, bc.width = "col", 13, "Time to Reach Each Milestone", 10.5, 16.0
+        style_axes(bc, "Milestone", "Minutes")
+        bc.y_axis.number_format = "0"
+        bc.gapWidth = 80
         for k in range(nd):
-            s = Series(Reference(summ, min_col=dcol(k), min_row=time_rows["first"], max_row=time_rows["last"]), title=names[k])
+            s = Series(Reference(data, min_col=mc + 1 + k, min_row=time_rows["first"], max_row=time_rows["last"]), title=names[k])
             s.graphicalProperties.solidFill = DEVICE_COLORS[k]
+            s.graphicalProperties.line.solidFill = DEVICE_COLORS[k]
             bc.series.append(s)
-        bc.set_categories(Reference(summ, min_col=1, min_row=time_rows["first"], max_row=time_rows["last"]))
-        bc.legend.position = "b"
+        bc.set_categories(Reference(data, min_col=mc, min_row=time_rows["first"], max_row=time_rows["last"]))
+        bc.dataLabels = DataLabelList()
+        bc.dataLabels.showVal = True
+        bc.dataLabels.showSerName = bc.dataLabels.showCatName = bc.dataLabels.showLegendKey = False
+        bc.dataLabels.numFmt = "0"
         charts.append(bc)
-    for ch, anchor in zip([c for c in charts if c is not None], ["A8", "H8", "A26", "H26"]):
+    for ch, anchor in zip([c for c in charts if c is not None], ["A8", "H8", "A30", "H30"]):
         dash.add_chart(ch, anchor)
 
-    _put(dash, 45, 1, 14, "KEY FINDINGS", H, _fill(BLUE))
-    dash.row_dimensions[45].height = 24
-    dash.merge_cells(start_row=46, start_column=1, end_row=52, end_column=14)
-    dash.cell(46, 1, "\n".join("• " + f for f in (cmp_["findings"] + cmp_["warnings"][:3]) or ["-"]))
-    dash.cell(46, 1).font = Font(name="Aptos", size=10, color=INK)
-    dash.cell(46, 1).fill = _fill(PALE)
-    dash.cell(46, 1).alignment = Alignment(wrap_text=True, vertical="top", horizontal="left", indent=1)
-    for rr in range(46, 53):
+
+    _put(dash, 52, 1, 14, "KEY FINDINGS", H, _fill(BLUE))
+    dash.row_dimensions[52].height = 24
+    dash.merge_cells(start_row=53, start_column=1, end_row=59, end_column=14)
+    dash.cell(53, 1, "\n".join("• " + f for f in (cmp_["findings"] + cmp_["warnings"][:3]) or ["-"]))
+    dash.cell(53, 1).font = Font(name="Aptos", size=10, color=INK)
+    dash.cell(53, 1).fill = _fill(PALE)
+    dash.cell(53, 1).alignment = Alignment(wrap_text=True, vertical="top", horizontal="left", indent=1)
+    for rr in range(53, 60):
         for cc in range(1, 15):
             dash.cell(rr, cc).border = _BOX
     dash.sheet_properties.pageSetUpPr.fitToPage = True
@@ -641,7 +693,7 @@ def build_comparison_report(series_list, meta=None):
     dash.page_setup.paperSize = dash.PAPERSIZE_A4
     dash.page_setup.fitToWidth, dash.page_setup.fitToHeight = 1, 1
     dash.page_margins.left = dash.page_margins.right = 0.3
-    dash.print_area = "A1:N53"
+    dash.print_area = "A1:N60"
 
     wb.properties.title = f"{' vs '.join(names)} Charging Comparison"
     wb.properties.creator = meta.get("Tester") or ""

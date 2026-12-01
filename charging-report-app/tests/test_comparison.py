@@ -38,7 +38,7 @@ def test_report_builds_and_has_sheets():
     from openpyxl import load_workbook
     data, _ = ce.build_comparison_report([_synthetic("A", 100, 10), _synthetic("B", 120, 5),
                                           _synthetic("C", 90, 3)], {"Tester": "T"})
-    assert load_workbook(io.BytesIO(data)).sheetnames == ["Dashboard", "Comparison Summary", "Comparison Data"]
+    assert load_workbook(io.BytesIO(data)).sheetnames == ["Dashboard", "Comparison Summary", "Results", "Comparison Data"]
 
 
 @pytest.mark.skipif(not FIX.exists(), reason="fixture missing")
