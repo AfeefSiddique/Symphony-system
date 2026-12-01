@@ -32,7 +32,7 @@ from openpyxl.utils import get_column_letter
 # ----------------------------------------------------------------------------
 MILESTONE_LEVEL = 50                  # first milestone (%)
 FULL_LEVEL = 100                      # "Full Charge Time" = first record at this level (%)
-SUMMARY_INTERVAL_MIN = 20             # one row every N minutes in the summary table
+SUMMARY_INTERVAL_MIN = 10             # one row every N minutes in the summary table
 STOP_STATUS_KEYWORDS = ["stop", "full", "complete", "finish", "done", "not charging", "discharg", "idle"]
 SUPPORTED_EXTENSIONS = (".csv", ".xlsx", ".xlsm")
 
