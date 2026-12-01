@@ -9,12 +9,11 @@ import streamlit as st
 
 import report_engine as eng
 import smart_loader
+import ui_theme
 
-st.set_page_config(page_title="Charging Test Report Generator", page_icon="🔋", layout="centered")
-
-st.title("Charging & Discharging Report Generator")
-st.caption("Upload a test log, enter the test details, and download the formatted Excel report. "
-           "Files are processed in memory and are not stored.")
+ui_theme.setup("Helio Battery Report Generator", "Charging & Discharging Report Generator",
+               "Upload a test log, enter the test details, and download the formatted Excel report. "
+               "Files are processed in memory and are not stored.")
 
 # ------------------------------------------------------------------ 1. test log
 st.subheader("1. Test log")

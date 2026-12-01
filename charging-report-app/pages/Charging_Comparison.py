@@ -9,12 +9,12 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import comparison_engine as ce
 import smart_loader
+import ui_theme
 import report_engine as eng
 
-st.set_page_config(page_title="Charging Comparison", page_icon="🔋", layout="wide")
-st.title("🔋 Charging Comparison")
-st.caption("Upload the charging data of 2 or 3 devices (a raw test log, or a manual summary table in Excel) "
-           "and download one comparison report.")
+ui_theme.setup("Helio Charging Comparison", "Charging Comparison",
+               "Upload the charging data of 2 or 3 devices (a raw test log, or a manual summary table in Excel) "
+               "and download one comparison report.")
 
 OTHER, NOT_SET = "Other (type manually)", "(not specified)"
 OPTIONS = {
