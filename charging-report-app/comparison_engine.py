@@ -24,14 +24,16 @@ import numpy as np
 import pandas as pd
 from openpyxl import Workbook, load_workbook
 from openpyxl.chart.label import DataLabelList
+from openpyxl.chart.layout import Layout, ManualLayout
 from openpyxl.chart import BarChart, Reference, ScatterChart, Series
 from openpyxl.chart.axis import ChartLines
 from openpyxl.chart.text import RichText
 from openpyxl.drawing.text import CharacterProperties, Paragraph, ParagraphProperties, RichTextProperties
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-from openpyxl.chart.layout import Layout, ManualLayout
+
 import report_engine as eng
+import smart_loader
 from report_engine import BLUE, INK, LIGHT_BLUE, LINE, MUTED, NAVY, PALE, WHITE
 
 MILESTONES = (50, 80, 100)          # battery levels whose times are compared (%)
@@ -269,12 +271,14 @@ def series_from_summary_table(file, sheet_name=None, name=None):
                    checks)
 
 
-def load_series(file, filename, sheet_name=None, header_row=1, name=None):
+def load_series(file, filename, sheet_name=None, header_row=None, name=None):
     """Load one device from a raw log or a manual summary table (detected automatically)."""
     if detect_kind(file, filename, sheet_name) == "table":
         return series_from_summary_table(file, sheet_name, name)
-    df = eng.load_log(file, filename, sheet_name=sheet_name, header_row=header_row)
-    return series_from_log(df, name or Path(filename).stem)
+    loaded = smart_loader.auto_load(file, filename, sheet_name, header_row)
+    s = series_from_log(loaded["df"], name or Path(filename).stem, loaded["column_map"])
+    s["load_notes"] = loaded["notes"]
+    return s
 
 
 # ----------------------------------------------------------------------------
@@ -630,8 +634,8 @@ def build_comparison_report(series_list, meta=None):
                 t.overlay = False
         # fixed plot area leaves room for the title (top), axis labels (left/bottom) and legend (bottom)
         ch.layout = Layout(ManualLayout(layoutTarget="inner", xMode="edge", yMode="edge",
-                                        x=0.11, y=0.14, w=0.85, h=0.52))
-        
+                                        x=0.11, y=0.14, w=0.85, h=0.56))
+
     def scatter(title, offset, y_title, fixed=None):
         ch = ScatterChart()
         ch.title, ch.style, ch.height, ch.width = title, 13, 10.5, 16.0

@@ -8,6 +8,7 @@ import datetime as dt
 import streamlit as st
 
 import report_engine as eng
+import smart_loader
 
 st.set_page_config(page_title="Charging Test Report Generator", page_icon="🔋", layout="centered")
 
@@ -26,19 +27,25 @@ if uploaded is not None:
     sheet_name = None
     if is_excel:
         try:
-            sheet_name = col_a.selectbox("Worksheet", eng.list_sheets(uploaded))
+            sheets = eng.list_sheets(uploaded)
+            sheet_name = col_a.selectbox("Worksheet", sheets, index=smart_loader.best_sheet(uploaded))
         except Exception as exc:                                   # unreadable workbook
             st.error(f"Could not read this Excel file: {exc}")
             st.stop()
-    header_row = col_b.number_input("Row containing the column headers", min_value=1, value=1, step=1)
+    auto_header = col_b.checkbox("Detect the header row automatically", value=True)
+    header_row = None if auto_header else int(col_b.number_input("Row containing the column headers",
+                                                                 min_value=1, value=1, step=1))
     try:
-        df = eng.load_log(uploaded, uploaded.name, sheet_name=sheet_name, header_row=int(header_row))
+        loaded = smart_loader.auto_load(uploaded, uploaded.name, sheet_name, header_row)
+        df, loaded_map = loaded["df"], loaded["column_map"]
     except ValueError as exc:
         st.error(str(exc))
         st.stop()
     except Exception as exc:
         st.error(f"Could not read the file: {exc}")
         st.stop()
+    for note in loaded["notes"]:
+        st.caption("ℹ️ " + note)
     st.caption(f"Loaded {len(df)} records and {len(df.columns)} columns.")
     st.dataframe(df.head(8), width="stretch")
 

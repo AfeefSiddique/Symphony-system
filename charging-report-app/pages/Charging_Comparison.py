@@ -8,6 +8,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import comparison_engine as ce
+import smart_loader
 import report_engine as eng
 
 st.set_page_config(page_title="Charging Comparison", page_icon="🔋", layout="wide")
@@ -64,19 +65,22 @@ for k, col in enumerate(cols):
             problems.append(f"Device {k + 1}: no file yet.")
             continue
         raw = up.getvalue()
-        sheet, header_row = None, 1
+        sheet, header_row = None, None
         try:
             if Path(up.name).suffix.lower() in (".xlsx", ".xlsm"):
                 sheets = eng.list_sheets(io.BytesIO(raw), up.name)
-                sheet = st.selectbox("Worksheet", sheets, key=f"sh{k}") if len(sheets) > 1 else sheets[0]
+                sheet = (st.selectbox("Worksheet", sheets, index=smart_loader.best_sheet(io.BytesIO(raw)), key=f"sh{k}")
+                         if len(sheets) > 1 else sheets[0])
             kind = ce.detect_kind(io.BytesIO(raw), up.name, sheet)
             if kind == "log":
-                header_row = st.number_input("Row containing the column headers", 1, 100, 1, key=f"hr{k}")
                 st.caption("Detected: raw test log")
+                header_row = None
+                if not st.checkbox("Detect the header row automatically", True, key=f"auto{k}"):
+                    header_row = int(st.number_input("Row containing the column headers", 1, 100, 1, key=f"hr{k}"))
             else:
                 st.caption("Detected: manual summary table")
             tag = f"{up.name}|{sheet}|{header_row}"
-            s = ce.load_series(io.BytesIO(raw), up.name, sheet, int(header_row))
+            s = ce.load_series(io.BytesIO(raw), up.name, sheet, header_row)
         except Exception as e:
             st.error(str(e))
             problems.append(f"Device {k + 1}: {e}")
@@ -85,6 +89,8 @@ for k, col in enumerate(cols):
                                   key=f"nm{k}|{tag}").strip() or f"Device {k + 1}"
         with st.expander("Test details (optional)"):
             s["info"] = {lab: pick(st, lab, s["info"].get(lab), f"{lab}{k}|{tag}") for lab in OPTIONS}
+        for note in s.get("load_notes", []):
+            st.caption("ℹ️ " + note)
         st.success(f"{len(s['min'])} readings, {s['min'][-1]:.0f} min, {s['level'][0]:g}% to {s['level'].max():g}%")
         series.append(s)
 
