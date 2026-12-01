@@ -30,7 +30,7 @@ from openpyxl.chart.text import RichText
 from openpyxl.drawing.text import CharacterProperties, Paragraph, ParagraphProperties, RichTextProperties
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-
+from openpyxl.chart.layout import Layout, ManualLayout
 import report_engine as eng
 from report_engine import BLUE, INK, LIGHT_BLUE, LINE, MUTED, NAVY, PALE, WHITE
 
@@ -623,7 +623,15 @@ def build_comparison_report(series_list, meta=None):
         ch.x_axis.txPr, ch.y_axis.txPr = _txt(900), _txt(900)
         ch.y_axis.majorGridlines = ChartLines()
         ch.legend.position = "b"
-
+        ch.legend.overlay = False
+        ch.varyColors = False                      # one legend entry per device, not per data point
+        for t in (ch.title, ch.x_axis.title, ch.y_axis.title):
+            if t is not None:
+                t.overlay = False
+        # fixed plot area leaves room for the title (top), axis labels (left/bottom) and legend (bottom)
+        ch.layout = Layout(ManualLayout(layoutTarget="inner", xMode="edge", yMode="edge",
+                                        x=0.11, y=0.14, w=0.85, h=0.56))
+        
     def scatter(title, offset, y_title, fixed=None):
         ch = ScatterChart()
         ch.title, ch.style, ch.height, ch.width = title, 13, 10.5, 16.0
