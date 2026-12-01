@@ -8,8 +8,10 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import comparison_engine as ce
+import admin_store
 import smart_loader
 import ui_theme
+from app_options import DEFAULT_OPTIONS
 import report_engine as eng
 
 ui_theme.setup("Helio Charging Comparison", "Charging Comparison",
@@ -17,20 +19,14 @@ ui_theme.setup("Helio Charging Comparison", "Charging Comparison",
                "and download one comparison report.")
 
 OTHER, NOT_SET = "Other (type manually)", "(not specified)"
-OPTIONS = {
-    "Sample Type": ["EVT", "DVT", "PVT"],
-    "Charger Sample Type": ["DVT", "PP"],
-    "SW": [],
-    "Charger Adapter": ["18 Watt", "33 Watt", "45 Watt"],
-    "Battery": ["5000mAh", "6000mAh", "7000mAh", "10000mAh"],
-    "Device Info": ["3+64GB", "4+64GB", "4+128GB", "6+64GB", "6+128GB", "8+64GB", "8+128GB", "8+256GB"],
-    "Connector": ["B-C", "C-C"],
-}
+OPTIONS = {"Sample Type": "Sample / build type", "Charger Sample Type": "Charger sample type", "SW": "SW version",
+           "Charger Adapter": "Charger adapter", "Battery": "Battery", "Device Info": "Device info",
+           "Connector": "Connector"}        # form label -> key in app_options (the admin page can edit the lists)
 
 
 def pick(container, label, detected, key):
     """Pick-list with a manual option. A value found in the file is offered as a choice and preselected."""
-    options = OPTIONS[label]
+    options = admin_store.pick_list(OPTIONS[label], DEFAULT_OPTIONS[OPTIONS[label]])
     if not options:
         return container.text_input(label, value=detected or "", key=key).strip()
     choices = [NOT_SET] + options + ([detected] if detected and detected not in options else []) + [OTHER]
@@ -102,10 +98,12 @@ extra = c3.text_input("Additional information")
 
 if st.button("Generate comparison report", type="primary", disabled=len(series) < n):
     try:
+        stamp = eng.make_stamp(repr([(x["name"], x["min"].tolist(), x["level"].tolist()) for x in series]),
+                               tz_name=ui_theme.browser_timezone())
         data, cmp_ = ce.build_comparison_report(
-            series, {"Tester": tester, "Testing Date": date, "Additional Information": extra},
-            eng.make_stamp(repr([(x["name"], x["min"].tolist(), x["level"].tolist()) for x in series]),
-                           tz_name=ui_theme.browser_timezone()))
+            series, {"Tester": tester, "Testing Date": date, "Additional Information": extra}, stamp)
+        admin_store.log_usage(stamp["id"], "Comparison", " vs ".join(cmp_["names"]), tester,
+                              readings=sum(len(x["min"]) for x in series), tz_name=ui_theme.browser_timezone())
         st.session_state["cmp"] = (data, cmp_)
     except Exception as e:
         st.session_state.pop("cmp", None)

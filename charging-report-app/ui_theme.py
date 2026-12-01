@@ -59,7 +59,7 @@ def _logo_data_uri():
     return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()
 
 
-def setup(page_title, heading, subtitle=""):
+def setup(page_title, heading, subtitle="", admin=False):
     icon = ASSETS / "helio_logo_square.png"
     st.set_page_config(page_title=page_title, page_icon=str(icon) if icon.exists() else "🔋", layout="wide")
     st.markdown(CSS, unsafe_allow_html=True)
@@ -67,6 +67,9 @@ def setup(page_title, heading, subtitle=""):
     img = f'<img src="{logo}" alt="helio"><div class="sep"></div>' if logo else ""
     st.markdown(f'<div class="helio-banner">{img}<div><div class="t">{heading}</div>'
                 f'<div class="s">{subtitle}</div></div></div>', unsafe_allow_html=True)
+    if not admin:
+        import admin_store
+        admin_store.enforce_pause_and_notice()
 
 
 def browser_timezone():

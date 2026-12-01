@@ -4,12 +4,15 @@ Run locally:   streamlit run app.py
 All report logic lives in report_engine.py; this file is only the web page.
 """
 import datetime as dt
+import hashlib
 
 import streamlit as st
 
 import report_engine as eng
+import admin_store
 import smart_loader
 import ui_theme
+from app_options import DEFAULT_OPTIONS
 
 ui_theme.setup("Helio Battery Report Generator", "Charging & Discharging Report Generator",
                "Upload a test log, enter the test details, and download the formatted Excel report. "
@@ -53,16 +56,7 @@ if uploaded is not None:
 # Every pick-list also offers "Other (type manually)".
 OTHER = "Other (type manually)"
 NOT_SET = "(not specified)"
-FIELD_OPTIONS = {
-    "Sample / build type": ["EVT", "DVT", "PVT"],
-    "Report type": ["Charging", "Discharging", "Charging & Discharging"],
-    "Charger adapter": ["18 Watt", "33 Watt", "45 Watt"],
-    "Charger sample type": ["DVT", "PP"],
-    "SW version": [],
-    "Battery": ["5000mAh", "6000mAh", "7000mAh", "10000mAh"],
-    "Device info": ["3+64GB", "4+64GB", "4+128GB", "6+64GB", "6+128GB", "8+64GB", "8+128GB", "8+256GB"],
-    "Connector": ["B-C", "C-C"],
-}
+FIELD_OPTIONS = DEFAULT_OPTIONS            # the admin page can override these lists
 
 
 
@@ -82,7 +76,7 @@ def date_field(container, label, key):
 
 def pick(container, label, default=None, placeholder=""):
     """Pick-list with a manual option; a plain text box when the field has no preset choices."""
-    options = FIELD_OPTIONS.get(label, [])
+    options = admin_store.pick_list(label, FIELD_OPTIONS.get(label, []))
     key = "f_" + label
     if not options:
         return container.text_input(label, placeholder=placeholder, key=key).strip()
@@ -135,7 +129,12 @@ if st.button("Generate report", type="primary", disabled=df is None):
                 "Tester": tester, "Report Type": report_type, "Additional Information": additional}
     try:
         with st.spinner("Building the report..."):
-            data, analysis = eng.build_report(df, metadata, extra_info, column_map)
+            raw_bytes = uploaded.getvalue()
+            stamp = eng.make_stamp(eng.fingerprint_of(df), tz_name=ui_theme.browser_timezone(),
+                                   source_name=uploaded.name, source_sha256=hashlib.sha256(raw_bytes).hexdigest())
+            data, analysis = eng.build_report(df, metadata, extra_info, column_map, stamp)
+            admin_store.log_usage(stamp["id"], "Single report", model_name, tester, uploaded.name,
+                                  hashlib.sha256(raw_bytes).hexdigest(), len(df), ui_theme.browser_timezone())
         st.session_state["result"] = {"data": data, "analysis": analysis,
                                       "filename": eng.report_filename(metadata)}
     except ValueError as exc:
