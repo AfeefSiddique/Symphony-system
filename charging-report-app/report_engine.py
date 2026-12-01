@@ -12,9 +12,12 @@ Public functions
 """
 from __future__ import annotations
 
+import datetime as dt
+import hashlib
 import io
 import re
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -25,23 +28,23 @@ from openpyxl.chart.text import RichText
 from openpyxl.drawing.text import CharacterProperties, Paragraph, ParagraphProperties, RichTextProperties
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 # ----------------------------------------------------------------------------
 # Settings
 # ----------------------------------------------------------------------------
 MILESTONE_LEVEL = 50                  # first milestone (%)
 FULL_LEVEL = 100                      # "Full Charge Time" = first record at this level (%)
-SUMMARY_INTERVAL_MIN = 10             # one row every N minutes in the summary table
+SUMMARY_INTERVAL_MIN = 20             # one row every N minutes in the summary table
 STOP_STATUS_KEYWORDS = ["stop", "full", "complete", "finish", "done", "not charging", "discharg", "idle"]
 SUPPORTED_EXTENSIONS = (".csv", ".xlsx", ".xlsm")
 
 # Theme Colors (Classic Navy & Cool Blue Accent Palette)
-NAVY = "1F4E79"
-BLUE = "2F5597"
-TEAL = "008080"
-LIGHT_BLUE = "F2F5F9"
-PALE = "FAFBFC"
+NAVY = "004743"          # Helio brand green (names kept from the original blue theme)
+BLUE = "0B6B5F"
+TEAL = "2FA394"
+LIGHT_BLUE = "E6F1EF"
+PALE = "F6FAF9"
 WHITE = "FFFFFF"
 INK = "202020"
 MUTED = "595959"
@@ -441,8 +444,8 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
         data_ws.conditional_formatting.add(
             f"{status_letter}{data_header_row+1}:{status_letter}{data_last_row}",
             CellIsRule(operator="equal", formula=['"Charge"'],
-                       fill=PatternFill("solid", fgColor="EBF5FB"),
-                       font=Font(color="1B4F72", bold=True))
+                       fill=PatternFill("solid", fgColor="E6F1EF"),
+                       font=Font(color="004743", bold=True))
         )
         data_ws.conditional_formatting.add(
             f"{status_letter}{data_header_row+1}:{status_letter}{data_last_row}",
@@ -581,7 +584,7 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
                                          ("Current Trend", cur_name, "Current (A)", "8064A2")):
         if name_ in df.columns and name_ in numeric_cols and pd.to_numeric(df[name_], errors="coerce").notna().any():
             chart_specs.append((title_, name_, axis_, color_))
-    palette = ["9BBB59", "C0504D", "4BACC6", "F79646", "7F7F7F", "1F4E79"]
+    palette = ["9BBB59", "C0504D", "4BACC6", "F79646", "7F7F7F", "5B7083"]
     for name_, numeric_ in extra_columns(df, column_map):
         vals = pd.to_numeric(df[name_], errors="coerce")
         if numeric_ and name_ in numeric_cols and vals.nunique() > 1 and not _INDEX_LIKE.match(str(name_).strip()):
@@ -847,7 +850,92 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
 
 
 
-def build_report(df, metadata, extra_info=None, column_map=None):
+# ----------------------------------------------------------------------------
+# Helio branding and report authentication stamp
+# ----------------------------------------------------------------------------
+LOGO_PATH = Path(__file__).resolve().parent / "assets" / "helio_logo_white.png"
+
+
+def add_logo(ws, height_px=34):
+    """White Helio wordmark at the left of the green title banner (row 1)."""
+    if not LOGO_PATH.exists():
+        return
+    from openpyxl.drawing.image import Image as XLImage
+    from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+    from openpyxl.drawing.xdr import XDRPositiveSize2D
+    from openpyxl.utils.units import pixels_to_EMU
+    img = XLImage(str(LOGO_PATH))
+    ratio = img.width / img.height
+    w, h = int(height_px * ratio), height_px
+    img.width, img.height = w, h
+    img.anchor = OneCellAnchor(_from=AnchorMarker(col=0, row=0, colOff=pixels_to_EMU(14), rowOff=pixels_to_EMU(12)),
+                               ext=XDRPositiveSize2D(pixels_to_EMU(w), pixels_to_EMU(h)))
+    ws.add_image(img)
+
+
+def make_stamp(fingerprint, generated_at=None, tz_name=None, source_name="", source_sha256=""):
+    """Authentication stamp: when and by what the report was generated, plus a Report ID.
+    The ID is built from the generation time and a hash of the report data, so two different reports never share one."""
+    now = generated_at or dt.datetime.now(dt.timezone.utc)
+    tz = dt.timezone.utc
+    if tz_name:
+        try:
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            tz_name = None
+    local = now.astimezone(tz)
+    offset = local.strftime("%z")
+    label = f"{tz_name + ', ' if tz_name else ''}UTC{offset[:3]}:{offset[3:]}"
+    digest = hashlib.sha256((str(fingerprint) + local.isoformat()).encode("utf-8")).hexdigest()
+    report_id = f"HLO-{local:%Y%m%d-%H%M%S}-{digest[:6].upper()}"
+    generated = f"{local:%d %b %Y, %H:%M:%S} ({label})"
+    text = f"Report ID: {report_id}   |   Generated: {generated}"
+    if source_name:
+        text += f"   |   Source file: {source_name}" + (f" (SHA-256 {source_sha256[:12]})" if source_sha256 else "")
+    return {"id": report_id, "generated": generated, "text": text, "datetime": local}
+
+
+def _last_print_cell(ws):
+    area = ws.print_area
+    if isinstance(area, (list, tuple)):
+        area = area[0]
+    m = re.search(r"\$?([A-Z]+)\$?(\d+)$", str(area or ""))
+    if m:
+        return column_index_from_string(m.group(1)), int(m.group(2))
+    return ws.max_column, ws.max_row
+
+
+def apply_stamp(wb, stamp, logo_sheets=()):
+    """Adds the stamp line under each report sheet, a print footer, document properties and the logo."""
+    for ws in wb.worksheets:
+        if ws.title in logo_sheets:
+            add_logo(ws)
+        last_col, last_row = _last_print_cell(ws)
+        if ws.title != "Test Data" and ws.title != "Comparison Data":
+            row = last_row + 1
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=last_col)
+            cell = ws.cell(row, 1, stamp["text"])
+            cell.font = Font(name="Aptos", size=8, italic=True, color=MUTED)
+            cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            ws.row_dimensions[row].height = 24
+            ws.print_area = f"A1:{get_column_letter(last_col)}{row}"
+        ws.oddFooter.left.text = stamp["id"]
+        ws.oddFooter.left.size = 8
+        ws.oddFooter.center.text = "Generated " + stamp["generated"]
+        ws.oddFooter.center.size = 8
+        ws.oddFooter.right.text = "Page &P of &N"
+        ws.oddFooter.right.size = 8
+    wb.properties.created = stamp["datetime"].replace(tzinfo=None)
+    wb.properties.keywords = stamp["id"]
+    wb.properties.description = stamp["text"]
+    wb.properties.creator = wb.properties.creator or "Helio Report Generator"
+
+
+def fingerprint_of(df):
+    return hashlib.sha256(df.to_csv(index=False).encode("utf-8", "replace")).hexdigest()
+
+
+def build_report(df, metadata, extra_info=None, column_map=None, stamp=None):
     """Build the report. Returns (xlsx_bytes, analysis)."""
     extra_info = {k: v for k, v in (extra_info or {}).items() if v}
     column_map = column_map or detect_columns(df)
@@ -863,6 +951,9 @@ def build_report(df, metadata, extra_info=None, column_map=None):
     if not analysis["ok"]:
         raise ValueError(analysis["note"])
     wb = _build_workbook(df, full_meta, extra_info, column_map, analysis)
+    stamp = stamp or make_stamp(fingerprint_of(df))
+    analysis["stamp"] = stamp
+    apply_stamp(wb, stamp, logo_sheets=("Dashboard", "Charging Summary", "Test Data"))
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue(), analysis

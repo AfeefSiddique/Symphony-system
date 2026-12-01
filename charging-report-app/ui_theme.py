@@ -67,3 +67,11 @@ def setup(page_title, heading, subtitle=""):
     img = f'<img src="{logo}" alt="helio"><div class="sep"></div>' if logo else ""
     st.markdown(f'<div class="helio-banner">{img}<div><div class="t">{heading}</div>'
                 f'<div class="s">{subtitle}</div></div></div>', unsafe_allow_html=True)
+
+
+def browser_timezone():
+    """Time zone of the person using the page (e.g. 'Asia/Dhaka'); None when the browser does not report it."""
+    try:
+        return st.context.timezone
+    except Exception:
+        return None

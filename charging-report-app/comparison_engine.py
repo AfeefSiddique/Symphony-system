@@ -39,7 +39,7 @@ from report_engine import BLUE, INK, LIGHT_BLUE, LINE, MUTED, NAVY, PALE, WHITE
 MILESTONES = (50, 80, 100)          # battery levels whose times are compared (%)
 INTERVAL_MIN = 10                   # row spacing of the "battery level at elapsed time" table
 MAX_DEVICES = 3
-DEVICE_COLORS = ["2F5597", "D28B45", "008080"]
+DEVICE_COLORS = ["0B6B5F", "D28B45", "3E5C76"]
 BEST_FILL = "E2F0D9"
 INFO_KEYS = ["Sample Type", "Charger Sample Type", "SW", "Charger Adapter", "Battery", "Device Info", "Connector"]
 
@@ -423,7 +423,7 @@ def _txt(sz):
                     p=[Paragraph(pPr=ParagraphProperties(defRPr=CharacterProperties(sz=sz)), endParaRPr=CharacterProperties())])
 
 
-def build_comparison_report(series_list, meta=None):
+def build_comparison_report(series_list, meta=None, stamp=None):
     """series_list: 2-3 series (see load_series). meta: Tester, Testing Date, Additional Information.
     Returns (xlsx bytes, comparison dict)."""
     cmp_ = compare(series_list)
@@ -709,6 +709,10 @@ def build_comparison_report(series_list, meta=None):
 
     wb.properties.title = f"{' vs '.join(names)} Charging Comparison"
     wb.properties.creator = meta.get("Tester") or ""
+    fp = eng.hashlib.sha256(repr([(x["name"], x["min"].tolist(), x["level"].tolist()) for x in series_list]).encode()).hexdigest()
+    stamp = stamp or eng.make_stamp(fp)
+    cmp_["stamp"] = stamp
+    eng.apply_stamp(wb, stamp, logo_sheets=("Dashboard", "Comparison Summary", "Results"))
     wb.active = 0
     buf = io.BytesIO()
     wb.save(buf)

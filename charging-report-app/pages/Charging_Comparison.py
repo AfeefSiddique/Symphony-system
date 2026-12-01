@@ -102,8 +102,10 @@ extra = c3.text_input("Additional information")
 
 if st.button("Generate comparison report", type="primary", disabled=len(series) < n):
     try:
-        data, cmp_ = ce.build_comparison_report(series, {"Tester": tester, "Testing Date": date,
-                                                          "Additional Information": extra})
+        data, cmp_ = ce.build_comparison_report(
+            series, {"Tester": tester, "Testing Date": date, "Additional Information": extra},
+            eng.make_stamp(repr([(x["name"], x["min"].tolist(), x["level"].tolist()) for x in series]),
+                           tz_name=ui_theme.browser_timezone()))
         st.session_state["cmp"] = (data, cmp_)
     except Exception as e:
         st.session_state.pop("cmp", None)

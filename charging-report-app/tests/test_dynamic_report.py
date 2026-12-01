@@ -59,3 +59,18 @@ def test_chart_count_is_capped():
                                 ",".join(str(i * (k + 1) % 17) for k in range(10))))
     assert len(wb["Dashboard"]._charts) == eng.MAX_DASH_CHARTS
     assert {f"m{k}" for k in range(10)} <= set(_headers(wb["Test Data"]))   # nothing is lost from the data sheet
+
+
+def test_report_carries_authentication_stamp():
+    import datetime as dt
+    csv_text = _log("datetime,level", lambda i: f"2026-12-01 10:{i // 60:02d}:{i % 60:02d},{min(100, i)}")
+    loaded = sl.auto_load(io.BytesIO(csv_text.encode()), "t.csv")
+    stamp = eng.make_stamp("x", dt.datetime(2026, 12, 1, 9, 57, 8, tzinfo=dt.timezone.utc), "Asia/Dhaka", "log.csv", "ab" * 32)
+    assert stamp["id"].startswith("HLO-20261201-155708-")
+    data, _ = eng.build_report(loaded["df"], META, {}, loaded["column_map"], stamp)
+    wb = load_workbook(io.BytesIO(data))
+    texts = [c.value for ws in (wb["Dashboard"], wb["Charging Summary"]) for row in ws.iter_rows() for c in row
+             if isinstance(c.value, str) and c.value.startswith("Report ID")]
+    assert len(texts) == 2 and "Asia/Dhaka, UTC+06:00" in texts[0] and "log.csv" in texts[0]
+    assert wb["Dashboard"].oddFooter.left.text == stamp["id"] and wb.properties.keywords == stamp["id"]
+    assert len(wb["Dashboard"]._images) == 1
