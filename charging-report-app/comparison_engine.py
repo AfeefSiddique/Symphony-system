@@ -517,7 +517,7 @@ def build_comparison_report(series_list, meta=None, stamp=None):
     _put(summ, r, 1, ncols,
          "Milestone times are found by linear interpolation between readings, measured from each device's first reading. "
          "Results depend on the charger, starting level, room temperature and software, so compare tests made under the same conditions.",
-         Font(name="Aptos", size=8, italic=True, color=MUTED), border=False, wrap=True)
+         Font(name="Aptos", size=10, color="333333"), border=False, wrap=True)
     summ.row_dimensions[r].height = 34
     summ.print_area = f"A1:{get_column_letter(ncols)}{r}"
 
@@ -559,7 +559,7 @@ def build_comparison_report(series_list, meta=None, stamp=None):
         r += 1
     r += 1
     _put(res_ws, r, 1, ncols, "Green cells mark the best value in a row (faster, higher charge rate or cooler).",
-         Font(name="Aptos", size=8, italic=True, color=MUTED), border=False)
+         Font(name="Aptos", size=10, color="333333"), border=False)
     res_ws.print_area = f"A1:{get_column_letter(ncols)}{r}"
 
     # chart data for the milestone bars (short labels, kept on the data sheet)

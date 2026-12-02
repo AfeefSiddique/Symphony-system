@@ -71,7 +71,9 @@ def test_report_carries_authentication_stamp():
     wb = load_workbook(io.BytesIO(data))
     texts = [c.value for ws in (wb["Dashboard"], wb["Charging Summary"]) for row in ws.iter_rows() for c in row
              if isinstance(c.value, str) and c.value.startswith("Report ID")]
-    assert len(texts) == 2 and "Asia/Dhaka, UTC+06:00" in texts[0] and "log.csv" in texts[0]
+    assert len(texts) == 2
+    alltext = " ".join(c.value for c in wb["Charging Summary"]["A"] if isinstance(c.value, str))
+    assert "Asia/Dhaka, UTC+06:00" in alltext and "log.csv" in alltext
     assert wb["Dashboard"].oddFooter.left.text == stamp["id"] and wb.properties.keywords == stamp["id"]
     assert len(wb["Dashboard"]._images) == 1
 

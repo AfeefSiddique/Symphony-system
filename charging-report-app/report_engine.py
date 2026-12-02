@@ -35,7 +35,7 @@ from openpyxl.utils import column_index_from_string, get_column_letter
 # ----------------------------------------------------------------------------
 MILESTONE_LEVEL = 50                  # first milestone (%)
 FULL_LEVEL = 100                      # "Full Charge Time" = first record at this level (%)
-SUMMARY_INTERVAL_MIN = 10             # one row every N minutes in the summary table
+SUMMARY_INTERVAL_MIN = 20             # one row every N minutes in the summary table
 STOP_STATUS_KEYWORDS = ["stop", "full", "complete", "finish", "done", "not charging", "discharg", "idle"]
 SUPPORTED_EXTENSIONS = (".csv", ".xlsx", ".xlsm")
 
@@ -667,9 +667,9 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
     # Basis note for the milestone values
     dash.merge_cells(start_row=row_no, start_column=ms_c0, end_row=row_no, end_column=ms_c0 + 6)
     dash.cell(row_no, ms_c0, charging_milestones["note"] if charging_milestones["ok"] else "")
-    dash.cell(row_no, ms_c0).font = Font(name="Aptos", size=8, italic=True, color=MUTED)
+    dash.cell(row_no, ms_c0).font = Font(name="Aptos", size=10, color="333333")
     dash.cell(row_no, ms_c0).alignment = Alignment(wrap_text=True, vertical="center", horizontal="left", indent=1)
-    dash.row_dimensions[row_no].height = 30
+    dash.row_dimensions[row_no].height = 56
     notes_top = row_no + 2
 
     # Professional Report Notes Card
@@ -871,8 +871,8 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
         ws.row_dimensions[r].height = 22
         r += 1
     put(r + 1, 1, ncols, charging_analysis["note"] + "  Charged (%) = gain since the previous row.",
-        Font(name="Aptos", size=8, italic=True, color=MUTED), align="left", border=False, wrap=True)
-    ws.row_dimensions[r + 1].height = 30
+        Font(name="Aptos", size=10, color="333333"), align="left", border=False, wrap=True)
+    ws.row_dimensions[r + 1].height = 44
 
     # Column widths
     for c, w in enumerate([sp[3] for sp in specs], start=1):
@@ -930,7 +930,10 @@ def make_stamp(fingerprint, generated_at=None, tz_name=None, source_name="", sou
     text = f"Report ID: {report_id}   |   Generated: {generated}"
     if source_name:
         text += f"   |   Source file: {source_name}" + (f" (SHA-256 {source_sha256[:12]})" if source_sha256 else "")
-    return {"id": report_id, "generated": generated, "text": text, "datetime": local}
+    lines = [f"Report ID: {report_id}", f"Generated: {generated}"]
+    if source_name:
+        lines.append(f"Source file: {source_name}" + (f"  (SHA-256 {source_sha256[:12]})" if source_sha256 else ""))
+    return {"id": report_id, "generated": generated, "text": text, "lines": lines, "datetime": local}
 
 
 def _last_print_cell(ws):
@@ -966,11 +969,13 @@ def apply_stamp(wb, stamp, logo_sheets=()):
         last_col, last_row = _last_print_cell(ws)
         if ws.title != "Test Data" and ws.title != "Comparison Data":
             row = last_row + 1
-            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=last_col)
-            cell = ws.cell(row, 1, stamp["text"])
-            cell.font = Font(name="Aptos", size=8, italic=True, color=MUTED)
-            cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
-            ws.row_dimensions[row].height = 24
+            for k, line in enumerate(stamp.get("lines") or [stamp["text"]]):
+                ws.merge_cells(start_row=row + k, start_column=1, end_row=row + k, end_column=last_col)
+                cell = ws.cell(row + k, 1, line)
+                cell.font = Font(name="Aptos", size=10, bold=(k == 0), color="333333")
+                cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+                ws.row_dimensions[row + k].height = 20 if len(line) < 110 else 32
+            row += len(stamp.get("lines") or [1]) - 1
             ws.print_area = f"A1:{get_column_letter(last_col)}{row}"
         ws.oddFooter.left.text = stamp["id"]
         ws.oddFooter.left.size = 8
