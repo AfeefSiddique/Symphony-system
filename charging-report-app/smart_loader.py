@@ -256,6 +256,19 @@ def _choose_sheet(file, sheets):
     return best
 
 
+def qualifying_sheets(file):
+    """Worksheets that contain a charging table (a level column and a time column)."""
+    out = []
+    for sh in sheet_names(file):
+        try:
+            raw = _read_excel_raw(file, sh)
+        except Exception:
+            continue
+        if find_header_row(raw) is not None:
+            out.append(sh)
+    return out
+
+
 def best_sheet(file):
     """Index of the worksheet that most looks like a charging table (0 when unsure)."""
     sheets = sheet_names(file)

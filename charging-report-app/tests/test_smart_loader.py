@@ -54,3 +54,19 @@ def test_clock_only_rolls_over_midnight():
 def test_no_charging_table_gives_clear_error():
     with pytest.raises(ValueError, match="No charging table"):
         sl.auto_load(io.BytesIO(b"name,city\nA,B\nC,D\n"), "bad.csv")
+
+
+def test_qualifying_sheets_finds_every_charging_sheet(tmp_path):
+    from openpyxl import Workbook
+    wb = Workbook()
+    for name in ("V2", "V3"):
+        ws = wb.active if name == "V2" else wb.create_sheet(name)
+        ws.title = name
+        ws.append(["Time (min)", "Battery %"])
+        for i in range(5):
+            ws.append([i * 10, i * 20])
+    wb.create_sheet("Notes").append(["just text"])
+    path = tmp_path / "two.xlsx"
+    wb.save(path)
+    with open(path, "rb") as f:
+        assert sl.qualifying_sheets(f) == ["V2", "V3"]

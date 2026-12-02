@@ -66,8 +66,19 @@ for k, col in enumerate(cols):
         try:
             if Path(up.name).suffix.lower() in (".xlsx", ".xlsm"):
                 sheets = eng.list_sheets(io.BytesIO(raw), up.name)
-                sheet = (st.selectbox("Worksheet", sheets, index=smart_loader.best_sheet(io.BytesIO(raw)), key=f"sh{k}")
-                         if len(sheets) > 1 else sheets[0])
+                charging_sheets = smart_loader.qualifying_sheets(io.BytesIO(raw))
+                if len(sheets) == 1:
+                    sheet = sheets[0]
+                elif len(charging_sheets) > 1:                    # never guess: a wrong sheet looks like wrong data
+                    sheet = st.selectbox("Worksheet", sheets, index=None, key=f"sh{k}",
+                                         placeholder="Choose the test sheet to use")
+                    if sheet is None:
+                        st.warning(f"This workbook has {len(charging_sheets)} charging sheets "
+                                   f"({', '.join(charging_sheets)}). Choose one.")
+                        problems.append(f"Device {k + 1}: choose a worksheet.")
+                        continue
+                else:
+                    sheet = st.selectbox("Worksheet", sheets, index=smart_loader.best_sheet(io.BytesIO(raw)), key=f"sh{k}")
             kind = ce.detect_kind(io.BytesIO(raw), up.name, sheet)
             if kind == "log":
                 st.caption("Detected: raw test log")

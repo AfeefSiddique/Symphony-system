@@ -31,7 +31,16 @@ if uploaded is not None:
     if is_excel:
         try:
             sheets = eng.list_sheets(uploaded)
-            sheet_name = col_a.selectbox("Worksheet", sheets, index=smart_loader.best_sheet(uploaded))
+            charging_sheets = smart_loader.qualifying_sheets(uploaded)
+            if len(charging_sheets) > 1:                           # never guess: a wrong sheet looks like wrong data
+                sheet_name = col_a.selectbox("Worksheet", sheets, index=None,
+                                             placeholder="Choose the test sheet to report on")
+                if sheet_name is None:
+                    st.warning(f"This workbook has {len(charging_sheets)} charging sheets "
+                               f"({', '.join(charging_sheets)}). Choose the one you want the report for.")
+                    st.stop()
+            else:
+                sheet_name = col_a.selectbox("Worksheet", sheets, index=smart_loader.best_sheet(uploaded))
         except Exception as exc:                                   # unreadable workbook
             st.error(f"Could not read this Excel file: {exc}")
             st.stop()
@@ -132,7 +141,7 @@ if st.button("Generate report", type="primary", disabled=df is None):
         with st.spinner("Building the report..."):
             raw_bytes = uploaded.getvalue()
             stamp = eng.make_stamp(eng.fingerprint_of(df), tz_name=ui_theme.browser_timezone(),
-                                   source_name=uploaded.name, source_sha256=hashlib.sha256(raw_bytes).hexdigest())
+                                   source_name=uploaded.name + (f" [sheet {sheet_name}]" if sheet_name else ""), source_sha256=hashlib.sha256(raw_bytes).hexdigest())
             data, analysis = eng.build_report(df, metadata, extra_info, column_map, stamp)
             admin_store.log_usage(stamp["id"], "Single report", model_name, tester, uploaded.name,
                                   hashlib.sha256(raw_bytes).hexdigest(), len(df), ui_theme.browser_timezone())
