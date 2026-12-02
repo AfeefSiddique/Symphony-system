@@ -10,6 +10,7 @@ import streamlit as st
 
 import report_engine as eng
 import admin_store
+import pdf_report
 import smart_loader
 import ui_theme
 from app_options import DEFAULT_OPTIONS
@@ -135,7 +136,11 @@ if st.button("Generate report", type="primary", disabled=df is None):
             data, analysis = eng.build_report(df, metadata, extra_info, column_map, stamp)
             admin_store.log_usage(stamp["id"], "Single report", model_name, tester, uploaded.name,
                                   hashlib.sha256(raw_bytes).hexdigest(), len(df), ui_theme.browser_timezone())
-        st.session_state["result"] = {"data": data, "analysis": analysis,
+        try:                                                       # a PDF problem must never block the Excel report
+            pdf = pdf_report.build_summary_pdf(metadata, extra_info, analysis, stamp)
+        except Exception:
+            pdf = None
+        st.session_state["result"] = {"data": data, "analysis": analysis, "pdf": pdf,
                                       "filename": eng.report_filename(metadata)}
     except ValueError as exc:
         st.session_state.pop("result", None)
@@ -151,8 +156,13 @@ result = st.session_state.get("result")
 if result and df is not None:
     analysis = result["analysis"]
     st.success("Report ready.")
-    st.download_button("Download Excel report", data=result["data"], file_name=result["filename"],
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    dl_xlsx, dl_pdf, _ = st.columns([1, 1, 2])
+    dl_xlsx.download_button("Download Excel report", data=result["data"], file_name=result["filename"],
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
+    if result.get("pdf"):
+        dl_pdf.download_button("Download PDF report", data=result["pdf"],
+                               file_name=result["filename"].rsplit(".", 1)[0] + ".pdf",
+                               mime="application/pdf", width="stretch")
     st.markdown("**Charging milestones**")
     st.table({"Milestone": [r[0] for r in analysis["rows"]],
               "Time reached": [r[1] for r in analysis["rows"]],

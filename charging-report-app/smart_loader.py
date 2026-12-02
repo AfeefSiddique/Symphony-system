@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 SUPPORTED = (".csv", ".xlsx", ".xlsm")
+COMPUTED_COLUMNS = {"chargingstop", "fullchargetime", "fullcharge"}      # calculated by the report itself
 MAX_ROWS = 200_000                     # refuse absurdly large files (protects the server)
 SCAN_ROWS = 60                         # how far down to look for the header row
 BASE_DATE = dt.datetime(2000, 1, 1)    # used when a file has no calendar date at all
@@ -362,9 +363,12 @@ def auto_load(file, filename, sheet_name=None, header_row=None):
         out[role_col["status"]] = body[role_col["status"]].astype(str).str.strip().replace({"None": "", "nan": ""})
         names["status"] = role_col["status"]
     used |= {role_col[r] for r in ("level", "temperature", "voltage", "current", "status") if r in role_col}
-    extras = []
+    extras, skipped_computed = [], []
     for c in cols:
         if c in used or c.startswith("Unnamed") or c in out.columns:
+            continue
+        if re.sub(r"[^a-z0-9]", "", c.lower()) in COMPUTED_COLUMNS:
+            skipped_computed.append(c)                           # the report calculates these itself
             continue
         col = body[c]
         if col.map(lambda v: v is None or (isinstance(v, float) and np.isnan(v)) or str(v).strip() == "").all():
@@ -382,6 +386,8 @@ def auto_load(file, filename, sheet_name=None, header_row=None):
     for role in ("temperature", "voltage", "current"):           # known column present but holding no numbers
         if role in names and out[names[role]].isna().all():
             out = out.drop(columns=names.pop(role))
+    if skipped_computed:
+        notes.append("Left out because the report calculates them itself: " + ", ".join(skipped_computed) + ".")
     if extras:
         notes.append("Additional columns kept in the report: " + ", ".join(extras) + ".")
     column_map = {"datetime": time_name, "date": None, "time": None, "level": names["level"],

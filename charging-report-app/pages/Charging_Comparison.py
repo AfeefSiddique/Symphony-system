@@ -9,6 +9,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import comparison_engine as ce
 import admin_store
+import pdf_report
 import smart_loader
 import ui_theme
 from app_options import DEFAULT_OPTIONS
@@ -104,7 +105,11 @@ if st.button("Generate comparison report", type="primary", disabled=len(series) 
             series, {"Tester": tester, "Testing Date": date, "Additional Information": extra}, stamp)
         admin_store.log_usage(stamp["id"], "Comparison", " vs ".join(cmp_["names"]), tester,
                               readings=sum(len(x["min"]) for x in series), tz_name=ui_theme.browser_timezone())
-        st.session_state["cmp"] = (data, cmp_)
+        try:                                                       # a PDF problem must never block the Excel report
+            pdf = pdf_report.build_comparison_pdf(cmp_, series, {"Tester": tester, "Testing Date": date}, stamp)
+        except Exception:
+            pdf = None
+        st.session_state["cmp"] = (data, cmp_, pdf)
     except Exception as e:
         st.session_state.pop("cmp", None)
         st.error(str(e))
@@ -112,9 +117,14 @@ elif len(series) < n:
     st.info("Upload a file for every device to enable the report.")
 
 if "cmp" in st.session_state and len(series) == n:
-    data, cmp_ = st.session_state["cmp"]
-    st.download_button("⬇️ Download comparison report (Excel)", data, ce.comparison_filename(cmp_["names"]),
-                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary")
+    data, cmp_, pdf = st.session_state["cmp"]
+    dl_xlsx, dl_pdf, _ = st.columns([1, 1, 2])
+    dl_xlsx.download_button("⬇️ Download Excel report", data, ce.comparison_filename(cmp_["names"]),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary",
+                            width="stretch")
+    if pdf:
+        dl_pdf.download_button("⬇️ Download PDF report", pdf, ce.comparison_filename(cmp_["names"])[:-5] + ".pdf",
+                               "application/pdf", width="stretch")
     st.subheader("Results")
     st.dataframe(cmp_["preview"], width="stretch", hide_index=True)
     st.subheader("Key findings")

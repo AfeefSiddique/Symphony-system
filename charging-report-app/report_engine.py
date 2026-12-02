@@ -86,6 +86,9 @@ _REDUNDANT = {"sn", "no", "takentimeminutes", "takentime", "taken", "elapsed", "
               "batterypercentage"}
 
 
+COMPUTED_COLUMNS = {"chargingstop", "fullchargetime", "fullcharge"}      # calculated by the report itself
+
+
 def _norm(name):
     return re.sub(r"[^a-z0-9]", "", str(name).lower())
 
@@ -718,13 +721,8 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
     return wb
 
 
-def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
-    if "Charging Summary" in wb.sheetnames:
-        del wb["Charging Summary"]
-    ws = wb.create_sheet("Charging Summary", 1)          # Dashboard | Charging Summary | Test Data
-    ws.sheet_view.showGridLines = False
-    ws.sheet_view.zoomScale = 90
-
+def summary_layout(metadata, extra_info, charging_analysis):
+    """What the Charging Summary shows: column specs, info pairs (shared by the Excel sheet and the PDF)."""
     tbl = charging_analysis["table"]
     has_cur = charging_analysis["has_current"]
     # Columns follow the data: temperature / voltage / status / current only when the file has them,
@@ -755,6 +753,32 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
     cols = [sp[0] for sp in specs]
     ncols = len(cols)
     col_of = {sp[1]: i + 1 for i, sp in enumerate(specs) if sp[1] not in ("x",)}
+    # Device / test information grid (two label-value pairs per row)
+    ordered = [("Model", metadata["Model Name"]), ("HS Sample Type", metadata["Sample Type"]),
+               ("SW", extra_info.get("SW")), ("Charger Adapter", extra_info.get("Charger Adapter")),
+               ("Charger Sample Type", extra_info.get("Charger Sample Type")), ("Battery", extra_info.get("Battery")),
+               ("Device Info", extra_info.get("Device Info")), ("Connector", extra_info.get("Connector")),
+               ("Date", metadata["Testing Date"]), ("Tester", metadata["Tester"])]
+    if metadata.get("Additional Information"):
+        ordered.append(("Additional Info", metadata["Additional Information"]))
+    pairs = [(k, v) for k, v in ordered if v]            # skip optional fields left blank
+    return specs, has_power, pairs
+
+
+def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
+    if "Charging Summary" in wb.sheetnames:
+        del wb["Charging Summary"]
+    ws = wb.create_sheet("Charging Summary", 1)          # Dashboard | Charging Summary | Test Data
+    ws.sheet_view.showGridLines = False
+    ws.sheet_view.zoomScale = 90
+
+    specs, has_power, pairs = summary_layout(metadata, extra_info, charging_analysis)
+    tbl = charging_analysis["table"]
+    has_cur = charging_analysis["has_current"]
+    nz = lambda v: None if pd.isna(v) else v
+    cols = [sp[0] for sp in specs]
+    ncols = len(cols)
+    col_of = {sp[1]: i + 1 for i, sp in enumerate(specs) if sp[1] not in ("x",)}
     thin = Side(style="thin", color=LINE)
     box = Border(left=thin, right=thin, top=thin, bottom=thin)
 
@@ -772,15 +796,6 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
         PatternFill("solid", fgColor=NAVY), border=False)
     ws.row_dimensions[1].height = 45
 
-    # Device / test information grid (two label-value pairs per row)
-    ordered = [("Model", metadata["Model Name"]), ("HS Sample Type", metadata["Sample Type"]),
-               ("SW", extra_info.get("SW")), ("Charger Adapter", extra_info.get("Charger Adapter")),
-               ("Charger Sample Type", extra_info.get("Charger Sample Type")), ("Battery", extra_info.get("Battery")),
-               ("Device Info", extra_info.get("Device Info")), ("Connector", extra_info.get("Connector")),
-               ("Date", metadata["Testing Date"]), ("Tester", metadata["Tester"])]
-    if metadata.get("Additional Information"):
-        ordered.append(("Additional Info", metadata["Additional Information"]))
-    pairs = [(k, v) for k, v in ordered if v]            # skip optional fields left blank
     r = 3
     info_blocks = [(1, 3), (6, 8)] if ncols >= 10 else [(1, 3), (5, 7)]      # narrower tables use fewer columns
     stat_blocks = [(1, 3, 4, 5), (6, 8, 9, ncols)] if ncols >= 10 else [(1, 2, 3, 4), (5, 6, 7, ncols)]
@@ -977,6 +992,9 @@ def build_report(df, metadata, extra_info=None, column_map=None, stamp=None):
     """Build the report. Returns (xlsx_bytes, analysis)."""
     extra_info = {k: v for k, v in (extra_info or {}).items() if v}
     column_map = column_map or detect_columns(df)
+    # The report works out Full Charge Time and Charging Stop itself, so the file's own typed versions are left out.
+    df = df.drop(columns=[c for c in df.columns if _norm(c) in COMPUTED_COLUMNS
+                          and c not in {v for v in column_map.values() if isinstance(v, str)}])
     full_meta = {
         "Model Name": (metadata.get("Model Name") or "").strip() or "Not specified",
         "Sample Type": (metadata.get("Sample Type") or "").strip() or "Not specified",

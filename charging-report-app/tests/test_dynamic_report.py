@@ -93,3 +93,15 @@ def test_oversized_file_is_refused(monkeypatch):
     monkeypatch.setattr(sl, "MAX_ROWS", 10)
     with pytest.raises(ValueError, match="more than"):
         sl.auto_load(io.BytesIO(_log("Time,Level", lambda i: f"{i},{i}", 50).encode()), "big.csv")
+
+
+def test_files_own_charging_stop_and_full_charge_columns_are_not_repeated():
+    csv_text = _log("Datetime,Level,Charging Stop,Full Charge time,SN",
+                    lambda i: f"2026-12-01 10:{i // 60:02d}:{i % 60:02d},{min(100, i)},{'17:40' if i == 0 else ''},"
+                              f"{'3 Hour 10 mins' if i == 0 else ''},{i + 1}")
+    wb = _report(csv_text)
+    for sheet in ("Test Data", "Charging Summary"):
+        heads = _headers(wb[sheet])
+        assert "Full Charge time" not in heads and "17:40" not in [c.value for r in wb[sheet].iter_rows() for c in r]
+    summary = _headers(wb["Charging Summary"])
+    assert summary.count("Full Charge Time") == 1 and summary.count("Charging Stop") == 1
