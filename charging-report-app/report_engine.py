@@ -80,6 +80,26 @@ def detect_columns(df):
     }
 
 
+# Columns the report already shows in its own, standard form. A file column with one of these names is not repeated.
+_REDUNDANT = {"sn", "no", "takentimeminutes", "takentime", "taken", "elapsed", "elapsedmin", "elapsedminutes",
+              "charged", "chargedpercent", "chargingstop", "fullchargetime", "fullcharge", "iterationtime",
+              "batterypercentage"}
+
+
+def _norm(name):
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def is_redundant(name):
+    return _norm(name) in _REDUNDANT
+
+
+def volt_unit(series):
+    """'V' when the readings look like volts (below 100), otherwise 'mV'."""
+    v = pd.to_numeric(series, errors="coerce").dropna()
+    return "V" if len(v) and v.max() < 100 else "mV"
+
+
 MAX_DASH_CHARTS = 6                    # dashboard charts (level + up to 5 more columns)
 MAX_SUMMARY_EXTRA = 6                  # extra columns shown in the Charging Summary table
 _INDEX_LIKE = re.compile(r"^(sn|s\.?n\.?|no\.?|#|index|id|serial.*|sl\.?)$", re.I)
@@ -289,7 +309,7 @@ def analyse_charging(df, column_map):
     if res["has_current"]:
         S.append(("Peak current", f"{work.cur.max():g}"))
     for key, name, numeric in res["extras"][:8]:
-        if numeric and work[key].notna().any() and not _INDEX_LIKE.match(str(name).strip()):
+        if numeric and work[key].notna().any() and not _INDEX_LIKE.match(str(name).strip()) and not is_redundant(name):
             S.append((name, f"{work[key].min():g} to {work[key].max():g} (avg {work[key].mean():.2f})"))
 
     res["note"] = ("Elapsed time is measured from the first record. 100% = first record at 100%. "
@@ -580,14 +600,15 @@ def _build_workbook(df, metadata, extra_info, column_map, charging_analysis):
         find_column(df.columns, ["charging current", "current (a)", "current"])
     chart_specs = [("Battery Level Progression", column_map.get("level"), "Level (%)", TEAL)]
     for title_, name_, axis_, color_ in (("Temperature Trend", column_map.get("temperature"), "Temperature (°C)", "D28B45"),
-                                         ("Voltage Trend", column_map.get("voltage"), "Voltage (mV)", "4F81BD"),
+                                         ("Voltage Trend", column_map.get("voltage"), f"Voltage ({volt_unit(df[column_map['voltage']]) if column_map.get('voltage') in df.columns else 'mV'})", "4F81BD"),
                                          ("Current Trend", cur_name, "Current (A)", "8064A2")):
         if name_ in df.columns and name_ in numeric_cols and pd.to_numeric(df[name_], errors="coerce").notna().any():
             chart_specs.append((title_, name_, axis_, color_))
     palette = ["9BBB59", "C0504D", "4BACC6", "F79646", "7F7F7F", "5B7083"]
     for name_, numeric_ in extra_columns(df, column_map):
         vals = pd.to_numeric(df[name_], errors="coerce")
-        if numeric_ and name_ in numeric_cols and vals.nunique() > 1 and not _INDEX_LIKE.match(str(name_).strip()):
+        if (numeric_ and name_ in numeric_cols and vals.nunique() > 1 and not _INDEX_LIKE.match(str(name_).strip())
+                and not is_redundant(name_)):
             chart_specs.append((f"{name_} Trend", name_, str(name_), palette[len(chart_specs) % len(palette)]))
     chart_specs = chart_specs[:MAX_DASH_CHARTS]
 
@@ -717,7 +738,7 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
     if tbl.temp.notna().any():
         specs.append(("Temperature (°C)", "temp", "0", 16, lambda n, r: nz(r.temp)))
     if tbl.volt.notna().any():
-        specs.append(("Voltage (mV)", "volt", "0", 14, lambda n, r: nz(r.volt)))
+        specs.append((f"Voltage ({volt_unit(tbl.volt)})", "volt", "0.0" if volt_unit(tbl.volt) == "V" else "0", 14, lambda n, r: nz(r.volt)))
     if charging_analysis.get("has_status"):
         specs.append(("Status", "status", None, 14, lambda n, r: r.status))
     has_power = has_cur and tbl.volt.notna().any()
@@ -725,7 +746,9 @@ def _add_summary_sheet(wb, metadata, extra_info, charging_analysis):
         specs.append(("Current (A)", "cur", "0.000", 14, lambda n, r: nz(r.cur)))
     if has_power:
         specs.append(("Power (W)", "power", "0.00", 12, lambda n, r: None))
-    for key_, name_, numeric_ in charging_analysis.get("extras", [])[:MAX_SUMMARY_EXTRA]:
+    shown_extras = [e for e in charging_analysis.get("extras", [])
+                    if not is_redundant(e[1]) and not (has_power and _norm(e[1]) in ("power", "powerw"))]
+    for key_, name_, numeric_ in shown_extras[:MAX_SUMMARY_EXTRA]:
         specs.append((str(name_), "x", None, 16,
                       (lambda k: (lambda n, r: nz(r[k]) if numeric_ else (r[k] if str(r[k]).strip() not in ("", "nan") else None)))(key_)))
     specs += [("Full Charge Time", "full", None, 20, None), ("Charging Stop", "stop", None, 20, None)]

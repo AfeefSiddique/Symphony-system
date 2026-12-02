@@ -72,9 +72,12 @@ def setup(page_title, heading, subtitle="", admin=False):
         admin_store.enforce_pause_and_notice()
 
 
+DEFAULT_TIMEZONE = "Asia/Dhaka"       # used for the report stamp when the browser does not report its time zone
+
+
 def browser_timezone():
-    """Time zone of the person using the page (e.g. 'Asia/Dhaka'); None when the browser does not report it."""
+    """Time zone of the person using the page (e.g. 'Asia/Dhaka'); falls back to DEFAULT_TIMEZONE."""
     try:
-        return st.context.timezone
+        return st.context.timezone or DEFAULT_TIMEZONE
     except Exception:
-        return None
+        return DEFAULT_TIMEZONE

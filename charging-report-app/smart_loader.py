@@ -227,7 +227,9 @@ def _find_date_above(raw, hr):
             if isinstance(v, (dt.datetime, pd.Timestamp)) and v.year > 1990:
                 return v.to_pydatetime() if hasattr(v, "to_pydatetime") else v
             if isinstance(v, str) and re.match(r"\s*(test(ing)?\s*)?date\b", v.strip(), re.I):
-                tail = v.split(":", 1)[1].strip() if ":" in v else (cells[j + 1] if j + 1 < len(cells) else "")
+                tail = v.split(":", 1)[1].strip() if ":" in v else ""
+                if tail == "" and j + 1 < len(cells):            # "Date:" with the value in the next cell
+                    tail = cells[j + 1]
                 if isinstance(tail, (dt.datetime, pd.Timestamp)):
                     return tail
                 p, _ = _parse_datetimes(pd.Series([str(tail)]))
